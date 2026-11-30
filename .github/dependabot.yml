@@ -30,31 +30,51 @@ updates:
     commit-message:
       prefix: 'chore(deps):'
       prefix-development: 'chore(dev-deps):'
+    # Family groups come first and take every update type, majors included.
+    # Packages in a family peer-depend on each other, so a major bump split
+    # across PRs fails npm ci with ERESOLVE until the last one lands (vcard #32
+    # bumped stylelint to 18 alone while its config still peered on ^16).
+    # Dependabot puts a package in the first group that matches, and
+    # npm-dev-deps excludes every family pattern to keep that explicit.
     groups:
+      # Webpack and the loaders and plugins that peer on it.
       webpack:
         applies-to: version-updates
         patterns:
           - 'webpack'
           - 'webpack-*'
+          - '*-loader'
           - 'terser-webpack-plugin'
-        update-types:
-          - 'minor'
-          - 'patch'
+      # babel-plugin-* peers on @babel/core.
       babel:
         applies-to: version-updates
         patterns:
           - '@babel/*'
-        update-types:
-          - 'minor'
-          - 'patch'
-      typescript-eslint:
+          - 'babel-plugin-*'
+      # Configs, plugins and typescript-eslint peer on eslint.
+      eslint:
         applies-to: version-updates
         patterns:
+          - 'eslint'
+          - '@eslint/*'
+          - 'eslint-config-*'
+          - 'eslint-plugin-*'
+          - '@stylistic/eslint-plugin'
           - 'typescript-eslint'
           - '@typescript-eslint/*'
-        update-types:
-          - 'minor'
-          - 'patch'
+      # stylelint-config-* peers on stylelint.
+      stylelint:
+        applies-to: version-updates
+        patterns:
+          - 'stylelint'
+          - 'stylelint-*'
+      # postcss-* and cssnano peer on postcss.
+      postcss:
+        applies-to: version-updates
+        patterns:
+          - 'postcss'
+          - 'postcss-*'
+          - 'cssnano'
       types:
         applies-to: version-updates
         patterns:
@@ -74,10 +94,22 @@ updates:
         exclude-patterns:
           - 'webpack'
           - 'webpack-*'
+          - '*-loader'
           - 'terser-webpack-plugin'
           - '@babel/*'
+          - 'babel-plugin-*'
+          - 'eslint'
+          - '@eslint/*'
+          - 'eslint-config-*'
+          - 'eslint-plugin-*'
+          - '@stylistic/eslint-plugin'
           - 'typescript-eslint'
           - '@typescript-eslint/*'
+          - 'stylelint'
+          - 'stylelint-*'
+          - 'postcss'
+          - 'postcss-*'
+          - 'cssnano'
           - '@types/*'
         update-types:
           - 'minor'
