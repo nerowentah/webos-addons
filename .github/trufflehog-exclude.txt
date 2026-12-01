@@ -1,0 +1,2 @@
+# Fake OAuth token used as a redaction fixture (never a real secret)
+identity-capture\.test\.ts$
