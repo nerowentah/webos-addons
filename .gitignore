@@ -4,6 +4,8 @@ node_modules/
 # Build output
 YT-X/dist/
 YT-X/dist-native/
+DevMode-Companion/native/target/
+DevMode-Companion/service/data/
 
 # webOS packages
 *.ipk
