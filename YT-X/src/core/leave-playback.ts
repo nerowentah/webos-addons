@@ -63,8 +63,13 @@ export type LeaveStep = 'escape' | 'wait' | 'done';
 export function leaveStep(state: LeaveStepState): LeaveStep {
   if (!state.onPlayerPage) return 'done';
   if (state.escapes === 0 || !state.atLastEscape) return 'escape';
-  if (state.escapes >= MAX_ESCAPES) return 'done';
   const before = state.atLastEscape;
+  if (state.escapes >= MAX_ESCAPES) {
+    // Budget spent: send nothing more, but keep the press "running" until the
+    // route changes, so a quick extra Back cannot start a fresh set of Escapes
+    // that would land on the screen after the player.
+    return state.sinceLastEscapeMs >= GIVE_UP_MS ? 'done' : 'wait';
+  }
   const progressed =
     (before.overlayOpen && !state.overlayOpen) ||
     (!before.tornDown && state.tornDown);
@@ -127,10 +132,6 @@ function step(deps: LeavePlaybackDeps): void {
     lastEscapeAt = deps.now();
     atLastEscape = snapshot;
     deps.sendEscape(escapes, snapshot);
-    if (escapes >= MAX_ESCAPES) {
-      finish(deps);
-      return;
-    }
   }
   timer = deps.setTimer(() => {
     timer = null;

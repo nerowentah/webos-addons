@@ -1,6 +1,10 @@
-// The "Close YouTube-X?" confirmation. Every exit path (Back at the home page,
-// YouTube's own window.close) ends here, so the remote cannot drop out of the
-// app by accident. Exit force-closes; Cancel and Back return to the page.
+// The confirmation dialogs for Back. Two kinds share one implementation:
+// - "Close YouTube-X?" (Back at the home page, YouTube's own window.close):
+//   every exit path ends here, so the remote cannot drop out of the app by
+//   accident. Exit force-closes; Cancel and Back return to the page.
+// - "Leave video?" (Back on a player page): Leave, Pause or Keep playing. Back
+//   and Keep playing change nothing, so playback is never interrupted by a
+//   stray press.
 
 import { PANEL } from '../config/ui-text';
 import { configRead } from '../config/config';
@@ -12,16 +16,23 @@ import { resolvePanelCareMode } from '../platform/tv-specs';
 import { createElement } from './dom';
 import {
   DEFAULT_EXIT_CHOICE,
-  exitDialogKey,
-  type ExitChoice
+  DEFAULT_PLAYBACK_CHOICE,
+  EXIT_CHOICES,
+  PLAYBACK_CHOICES,
+  exitDialogKey
 } from './exit-dialog-keys';
 
 interface OpenDialog {
   root: HTMLElement;
-  buttons: Record<ExitChoice, HTMLElement>;
-  focus: ExitChoice;
+  choices: readonly string[];
+  /** The choice Back and Escape pick. */
+  safe: string;
+  buttons: Record<string, HTMLElement>;
+  focus: string;
   /** Where focus was before the dialog took it. */
   opener: HTMLElement | null;
+  /** Runs after the dialog is gone. */
+  onChoice: (choice: string) => void;
 }
 
 let open: OpenDialog | null = null;
@@ -31,12 +42,12 @@ const consume = (evt: Event): void => {
   evt.stopImmediatePropagation();
 };
 
-function setFocus(dialog: OpenDialog, choice: ExitChoice): void {
+function setFocus(dialog: OpenDialog, choice: string): void {
   dialog.focus = choice;
-  for (const key of ['exit', 'cancel'] as const) {
-    dialog.buttons[key].classList.toggle('ytx-focused', key === choice);
+  for (const key of dialog.choices) {
+    dialog.buttons[key]?.classList.toggle('ytx-focused', key === choice);
   }
-  dialog.buttons[choice].focus();
+  dialog.buttons[choice]?.focus();
 }
 
 function dismiss(): void {
@@ -48,10 +59,15 @@ function dismiss(): void {
   if (target?.isConnected) target.focus();
 }
 
-function settle(choice: ExitChoice): void {
+function settle(choice: string): void {
+  const dialog = open;
+  if (!dialog) return;
   dismiss();
-  if (choice === 'exit') forceClose();
+  dialog.onChoice(choice);
 }
+
+/** Whether a Back dialog is up; Back presses are then the dialog's, not the page's. */
+export const isExitDialogOpen = (): boolean => open !== null;
 
 function onKey(evt: KeyboardEvent): void {
   const dialog = open;
@@ -60,7 +76,12 @@ function onKey(evt: KeyboardEvent): void {
   if (isSyntheticKey(evt)) return;
   consume(evt);
   if (evt.repeat) return;
-  const step = exitDialogKey(evt.keyCode, dialog.focus);
+  const step = exitDialogKey(
+    evt.keyCode,
+    dialog.focus,
+    dialog.choices,
+    dialog.safe
+  );
   if (step.action) {
     settle(step.action);
     return;
@@ -68,22 +89,26 @@ function onKey(evt: KeyboardEvent): void {
   if (step.focus !== dialog.focus) setFocus(dialog, step.focus);
 }
 
-function buildDialog(): OpenDialog {
-  const text = PANEL.exitDialog;
-  const make = (choice: ExitChoice, label: string): HTMLElement =>
-    createElement('button', {
+function showDialog(
+  title: string,
+  choices: readonly string[],
+  labels: Record<string, string>,
+  initial: string,
+  safe: string,
+  onChoice: (choice: string) => void
+): void {
+  const buttons: Record<string, HTMLElement> = {};
+  for (const choice of choices) {
+    buttons[choice] = createElement('button', {
       class: 'ytx-exit-btn',
       type: 'button',
-      text: label,
+      text: labels[choice] ?? choice,
       events: {
         click: () => settle(choice),
         mouseenter: () => open && setFocus(open, choice)
       }
     });
-  const buttons = {
-    exit: make('exit', text.exit),
-    cancel: make('cancel', text.cancel)
-  };
+  }
   const care = resolvePanelCareMode(configRead('panelCareMode'));
   const root = createElement(
     'div',
@@ -91,28 +116,33 @@ function buildDialog(): OpenDialog {
       class: `ytx-exit-dialog${care === 'oled' ? ' oled-care' : care === 'qned' ? ' qned-care' : ''}`,
       role: 'alertdialog',
       'aria-modal': 'true',
-      'aria-label': text.title
+      'aria-label': title
     },
     createElement(
       'div',
       { class: 'ytx-exit-box' },
-      createElement('div', { class: 'ytx-exit-title', text: text.title }),
+      createElement('div', { class: 'ytx-exit-title', text: title }),
       createElement(
         'div',
         { class: 'ytx-exit-actions' },
-        buttons.exit,
-        buttons.cancel
+        ...choices.map((choice) => buttons[choice] as HTMLElement)
       )
     )
   );
   const active = document.activeElement;
-  return {
+  const dialog: OpenDialog = {
     root,
+    choices,
+    safe,
     buttons,
-    focus: DEFAULT_EXIT_CHOICE,
+    focus: initial,
     opener:
-      active instanceof HTMLElement && active !== document.body ? active : null
+      active instanceof HTMLElement && active !== document.body ? active : null,
+    onChoice
   };
+  open = dialog;
+  document.body.appendChild(root);
+  setFocus(dialog, initial);
 }
 
 /**
@@ -127,10 +157,46 @@ export function requestExit(): void {
     forceClose();
     return;
   }
-  const dialog = buildDialog();
-  open = dialog;
-  document.body.appendChild(dialog.root);
-  setFocus(dialog, DEFAULT_EXIT_CHOICE);
+  const text = PANEL.exitDialog;
+  showDialog(
+    text.title,
+    EXIT_CHOICES,
+    text,
+    DEFAULT_EXIT_CHOICE,
+    DEFAULT_EXIT_CHOICE,
+    (choice) => {
+      if (choice === 'exit') forceClose();
+    }
+  );
+}
+
+export interface PlaybackBackHandlers {
+  /** Leave the player page. */
+  leave(): void;
+  /** Pause the video and stay on the page. */
+  pause(): void;
+}
+
+/**
+ * Back on a player page: asks Leave, Pause or Keep playing. Opens on Keep
+ * playing, and Back picks it too; it does nothing to the video, so playback
+ * carries on behind the dialog. A dialog already up, or a close under way,
+ * makes this a no-op.
+ */
+export function requestPlaybackBack(handlers: PlaybackBackHandlers): void {
+  if (isClosing() || open) return;
+  const text = PANEL.playbackDialog;
+  showDialog(
+    text.title,
+    PLAYBACK_CHOICES,
+    text,
+    DEFAULT_PLAYBACK_CHOICE,
+    DEFAULT_PLAYBACK_CHOICE,
+    (choice) => {
+      if (choice === 'leave') handlers.leave();
+      else if (choice === 'pause') handlers.pause();
+    }
+  );
 }
 
 /** Keeps focus inside the dialog; YouTube's focus engine would otherwise take it. */
@@ -139,7 +205,7 @@ function onFocusIn(evt: FocusEvent): void {
   if (!dialog) return;
   const target = evt.target;
   if (target instanceof Node && dialog.root.contains(target)) return;
-  dialog.buttons[dialog.focus].focus();
+  dialog.buttons[dialog.focus]?.focus();
 }
 
 /**

@@ -63,6 +63,12 @@ export const PANEL = {
     exit: 'Exit',
     cancel: 'Cancel'
   },
+  playbackDialog: {
+    title: 'Leave video?',
+    leave: 'Leave',
+    pause: 'Pause',
+    keep: 'Keep playing'
+  },
   tabs: ['Main', 'UI', 'System', 'Privacy', 'Adblock'],
   sections: {
     videoPlayer: 'Video Player',
