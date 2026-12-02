@@ -1,0 +1,9 @@
+#!/bin/sh
+# Homebrew Channel autostart script for the rooted backend.
+# Install: copy the binary to /home/root/devmode-companion/ and this file to
+# /var/lib/webosbrew/init.d/ (mode 755). Unverified on devices: see README.
+# The memory ceiling (64 MB of address space) is applied here so the binary
+# itself needs no unsafe code.
+DIR=/home/root/devmode-companion
+ulimit -v 65536
+"$DIR/devmode-companion" --port 9981 --secret-file "$DIR/secret" >> /tmp/devmode-companion.log 2>&1 &

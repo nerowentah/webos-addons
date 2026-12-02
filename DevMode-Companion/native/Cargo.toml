@@ -1,0 +1,25 @@
+[package]
+name = "devmode-companion"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Small LAN stats and token endpoint for LG webOS Developer Mode (rooted TVs)"
+license = "MIT"
+publish = false
+
+[lib]
+name = "devmode_companion"
+path = "src/lib.rs"
+
+[[bin]]
+name = "devmode-companion"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
