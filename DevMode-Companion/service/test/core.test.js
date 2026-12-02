@@ -46,7 +46,7 @@ test('secrets use the alphabet and compare in full', () => {
   assert.ok(!core.isValidSecret('ABCDEFGHJKLO'));
   assert.strictEqual(core.display(SECRET), 'ABCD-EFGH-JKLM');
   assert.ok(core.ctEq('abc', 'abc'));
-  assert.ok(!core.ctEq('abc', 'abd'));
+  assert.ok(!core.ctEq('abc', 'abx'));
   assert.ok(!core.ctEq('abc', 'abcd'));
   assert.ok(core.ctEq('', ''));
 });

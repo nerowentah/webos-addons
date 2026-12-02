@@ -107,7 +107,7 @@ mod tests {
     #[test]
     fn compares_in_full() {
         assert!(ct_eq(b"abc", b"abc"));
-        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"abx"));
         assert!(!ct_eq(b"abc", b"abcd"));
         assert!(!ct_eq(b"", b"a"));
         assert!(ct_eq(b"", b""));
