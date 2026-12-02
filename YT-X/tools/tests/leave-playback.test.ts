@@ -180,8 +180,19 @@ test('leaveStep decision matrix', async () => {
   );
   assert.equal(
     leaveStep(s({ escapes: 3, atLastEscape: withOverlay })),
+    'wait',
+    'budget spent: no more Escapes, but wait for the route'
+  );
+  assert.equal(
+    leaveStep(
+      s({
+        escapes: 3,
+        atLastEscape: withOverlay,
+        sinceLastEscapeMs: GIVE_UP_MS
+      })
+    ),
     'done',
-    'budget spent'
+    'budget spent and the route never changed'
   );
   assert.equal(
     leaveStep(s({ atLastEscape: withOverlay, onPlayerPage: false })),
@@ -276,6 +287,29 @@ test('ignores a second press while a leave is running', async () => {
   h.run();
   assert.equal(h.escapes.length, 2);
   assert.equal(isLeavingPlayback(), false);
+});
+
+test('a press right after the last Escape is still swallowed', async () => {
+  const { beginLeavePlayback, isLeavingPlayback } = await load();
+  // Overlay open: close, stop, leave. The route changes a little after the 3rd.
+  const h = harness(playing(true), (n, p) => {
+    if (n === 1) p.overlayOpen = false;
+    else if (n === 2) p.tornDown = true;
+  });
+
+  beginLeavePlayback(h.deps);
+  h.tick();
+  h.tick();
+  assert.equal(h.escapes.length, 3, 'all three Escapes are out');
+  assert.equal(isLeavingPlayback(), true, 'still waiting for the route');
+
+  beginLeavePlayback(h.deps);
+  assert.equal(h.escapes.length, 3, 'a quick extra press adds nothing');
+
+  h.page.onPlayerPage = false;
+  h.run();
+  assert.equal(isLeavingPlayback(), false);
+  assert.equal(h.pendingCount(), 0);
 });
 
 test('does nothing when the press was not on a player page', async () => {

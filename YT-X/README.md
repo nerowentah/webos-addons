@@ -78,7 +78,7 @@ Both upstream projects are licensed GPL-3.0, which this project matches (see
 
 - [Autostart support](#autostart)
 - **Screen Off (Audio Only)**: a System-tab button that turns the TV panel off while audio keeps playing; any remote key wakes it. On the web build the TV powers its panel down; on the native build (no Luna bridge) a black layer covers the screen instead, so the panel stays lit.
-- **Exit confirmation**: every in-app exit (Back on the YouTube home screen, YouTube's own exit dialog, anything that calls `window.close()`) first asks "Close YouTube-X?" with **Exit** / **Cancel** (Left/Right to choose, Enter to confirm, Back to cancel). **Exit** asks the application manager to close the app, so no instance stays in the background. The Home button and `ares-launch -c` are handled by the platform and show no dialog. With Screen Off active the app closes without asking, because the dialog would be hidden under the black layer.
+- **Exit confirmation**: every in-app exit (Back on the YouTube home screen, YouTube's own exit dialog, anything that calls `window.close()`) first asks "Close YouTube-X?" with **Exit** / **Cancel** (Left/Right to choose, Enter to confirm, Back to cancel). **Exit** asks the application manager to close the app, so no instance stays in the background. The Home button and `ares-launch -c` are handled by the platform and show no dialog. With Screen Off active the app closes without asking, because the dialog would be hidden under the black layer. Back from a player page (both the web and Cobalt-UA builds) asks "Leave video?" with **Leave** / **Pause** / **Keep playing** instead.
 
 > [!NOTE]
 > Click the on-screen **YT-X** badge with the Magic Remote pointer to open the
@@ -101,7 +101,7 @@ version, which determines the browser engine:
 | 1 – 2  | Safari 7/8 (WAM) | Not supported — dropped       |
 | 3 – 5  | Chrome 38 – 68   | Not supported — dropped       |
 | 6      | Chrome 79        | **Minimum supported version** |
-| 7 – 25 | Chrome 87+       | Supported                     |
+| 7 – 26 | Chrome 87+       | Supported                     |
 
 Support for webOS 5 and older was removed because those engines lack features
 the app now relies on directly. Dropping them lets the source and tooling target
@@ -483,7 +483,7 @@ npm run verify   # production fhd build plus ES compatibility check
 
 `npm run compare:chrome` is a manual Chrome reference gate; it needs Chrome and
 network access, so it is not part of `lint:all` or `verify`. Run it once with
-`--login` (desktop user agent) to sign in; probes then use the TV's own webOS UA (`--ua cobalt` for the PS4 Cobalt build).
+`--login` (desktop user agent) to sign in; probes then use the TV's own webOS UA (`--ua cobalt` for the Cobalt-UA build).
 Both `compare:tv` and `compare:chrome` seek to `--time` (default 102 s) and
 pause, so frames line up.
 
@@ -534,7 +534,7 @@ items that still need a person.
 ### Chrome TV reference comparison
 
 `npm run compare:chrome` launches Chrome with the YouTube TV URI and the TV's
-webOS user agent (`--ua cobalt` selects the PS4 Cobalt one, a different YouTube
+webOS user agent (`--ua cobalt` selects the Cobalt one, a different YouTube
 build), emulates a TV viewport (`--viewport 1280x720` for the `build:hd` variant,
 default 1920x1080), and probes the playback controls over CDP. `--eval <file>` runs a
 script in the probed page for ad-hoc cascade inspection. YouTube may still serve

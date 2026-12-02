@@ -1,5 +1,5 @@
 import { panelState } from '../ui/panel-state';
-import { requestExit } from '../ui/exit-dialog';
+import { requestExit, requestPlaybackBack } from '../ui/exit-dialog';
 import { setPageCloseHandler } from '../platform/close-on-exit';
 import { shouldExitOnBack } from './exit-on-back';
 import { isBlackedOut } from '../platform/screen-off';
@@ -57,12 +57,42 @@ function traceLeave(escape: number, snapshot: LeaveSnapshot): void {
   }
 }
 
+/** A Back keydown was consumed and its keyup is still to come. */
+let backKeyHeld = false;
+
+/**
+ * Leaves the player page with the Escape sequence (see leave-playback.ts). Both
+ * builds need it: a synthetic Back (461) is ignored by the web build, measured
+ * on the TV, while a synthetic Escape peels the player one layer at a time.
+ */
+function leavePlayback(sendBack: () => void): void {
+  beginLeavePlayback({
+    sendEscape: (n, at) => {
+      traceLeave(n, at);
+      sendBack();
+    },
+    onPlayerPage: () => isWatchPage() || isShortsPage(),
+    overlayOpen: () => {
+      const active = document.activeElement;
+      return !!active?.closest?.(SELECTORS.PLAYER_OVERLAY);
+    },
+    // Not `paused`: a paused video is still loaded (see leave-playback.ts).
+    playerTornDown: () => {
+      const video = getVideo();
+      return !video || video.readyState === 0 || video.ended;
+    },
+    setTimer: (fn, ms) => window.setTimeout(fn, ms),
+    clearTimer: (id) => window.clearTimeout(id as number),
+    now: () => Date.now()
+  });
+}
+
 /**
  * Back handling, registered after the panel's handler so an open settings panel
  * still consumes Back first:
- * - On a player page (watch or shorts) under the Cobalt UA, one press leaves
- *   playback, overlay and paused states included (see leave-playback.ts); on
- *   the web build YouTube handles it.
+ * - On a player page (watch or shorts), every UA, Back asks "Leave video?"
+ *   (Leave / Pause / Keep playing) and leaves playback running meanwhile;
+ *   Leave then peels the page back (see leave-playback.ts).
  * - At the YouTube home page (every user agent) Back asks "Close YouTube-X?"
  *   instead of letting the page leave the app on its own.
  * - Under the Cobalt UA, YouTube reads Escape (27) as Back and ignores webOS's
@@ -93,29 +123,16 @@ export function initExitKeys(): void {
         return;
       }
       const onPlayerPage = isWatchPage() || isShortsPage();
-      if (onPlayerPage && cobalt) {
-        // One Escape per layer: close the overlay, stop the player, leave.
+      if (onPlayerPage) {
+        // Back on a player page asks first: Leave, Pause or Keep playing, so a
+        // stray press never drops the video. Playback runs on behind the dialog.
         evt.preventDefault();
         evt.stopImmediatePropagation();
+        backKeyHeld = true;
         if (evt.repeat || isLeavingPlayback()) return;
-        beginLeavePlayback({
-          sendEscape: (n, at) => {
-            traceLeave(n, at);
-            sendBack();
-          },
-          onPlayerPage: () => isWatchPage() || isShortsPage(),
-          overlayOpen: () => {
-            const active = document.activeElement;
-            return !!active?.closest?.(SELECTORS.PLAYER_OVERLAY);
-          },
-          // Not `paused`: a paused video is still loaded (see leave-playback.ts).
-          playerTornDown: () => {
-            const video = getVideo();
-            return !video || video.readyState === 0 || video.ended;
-          },
-          setTimer: (fn, ms) => window.setTimeout(fn, ms),
-          clearTimer: (id) => window.clearTimeout(id as number),
-          now: () => Date.now()
+        requestPlaybackBack({
+          leave: () => leavePlayback(sendBack),
+          pause: () => getVideo()?.pause()
         });
         return;
       }
@@ -127,6 +144,7 @@ export function initExitKeys(): void {
       if (!atRoot && !cobalt) return;
       evt.preventDefault();
       evt.stopImmediatePropagation();
+      backKeyHeld = true;
       if (atRoot) {
         if (!evt.repeat) {
           trace('back');
@@ -135,6 +153,24 @@ export function initExitKeys(): void {
         return;
       }
       sendBack();
+    },
+    true
+  );
+
+  // The keydown was consumed, so its keyup must not reach YouTube either.
+  window.addEventListener(
+    'keyup',
+    (evt) => {
+      if (
+        evt.keyCode !== REMOTE_KEYS.BACK.keyCode ||
+        isSyntheticKey(evt) ||
+        !backKeyHeld
+      ) {
+        return;
+      }
+      backKeyHeld = false;
+      evt.preventDefault();
+      evt.stopImmediatePropagation();
     },
     true
   );

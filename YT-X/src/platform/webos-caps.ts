@@ -16,9 +16,9 @@
 export type WebOSVersion = number;
 
 /**
- * Known releases, newest last. Chrome 120 (internal 10) is the last engine
- * version LG published; internal 11 deliberately has no Chrome figure rather
- * than a guess. Mirrors .browserslistrc, the build's support matrix of record.
+ * Known releases, newest last. LG publishes no engine version for internal 11;
+ * Chrome 132 is the figure measured on a 65QNED86 (firmware 43.22.72) through
+ * CDP Browser.getVersion. Mirrors .browserslistrc, the build's support matrix of record.
  */
 const RELEASES = [
   { internal: 6, tv: 6, chrome: 79 },
@@ -26,7 +26,7 @@ const RELEASES = [
   { internal: 8, tv: 23, chrome: 94 },
   { internal: 9, tv: 24, chrome: 108 },
   { internal: 10, tv: 25, chrome: 120 },
-  { internal: 11, tv: 26, chrome: undefined }
+  { internal: 11, tv: 26, chrome: 132 }
 ] as const satisfies readonly {
   internal: WebOSVersion;
   tv: number;
