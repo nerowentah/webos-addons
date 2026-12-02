@@ -59,9 +59,13 @@ Tested on one TV: webOS 11.2.0 (platform 11, 2026), unrooted, `ares-install`.
   `/v1/stats`, reports `webos` from `/var/run/nyx/os_info.json` (`webos_release`), reads the session
   token (the file is world-readable and visible from inside the service), serves it on `/v1/token`
   with the secret, and refuses a wrong one. Resident memory is about 23 MB.
-- **Does not work unrooted:** the TV's own countdown. `devSessionTimeStatus` is denied
-  (`Denied method call`) and `/var/luna/preferences/devSessionTime` does not exist, so
-  `remain_hours` is `null`. LG's countdown (add-on side) is unaffected.
+- **Time left unrooted:** the TV's own countdown is not readable (`devSessionTimeStatus` is denied,
+  `/var/luna/preferences/devSessionTime` does not exist). Instead the service asks LG's server, like LG's own
+  app: `https://developer.lge.com/secure/CheckDevModeSession.dev?sessionToken=<token>` answers `errorMsg: "999:34:51"`.
+  Verified on webOS 11.2.0; `/v1/stats` shows `remain_source: "lg-server"`, cached 10 minutes, `null` if LG is
+  unreachable. The token is sent to developer.lge.com over HTTPS. The TV's Developer Mode app can show a lower,
+  older number (988 h vs 999 h seen) until it re-reads at a reboot; the server value is the current one.
+  The Rust backend has no TLS and keeps luna/file only.
 - **Not tested:** the rooted Rust backend (no rooted TV yet), other webOS versions, whether a rooted
   `luna-send` may call the countdown, and whether the service survives long idle periods.
 - **Found on the way:** the service cannot write `/media/developer` or its `temp` folder; it keeps the
