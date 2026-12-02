@@ -420,6 +420,52 @@ test('sources read files and luna, with a cache', async () => {
   assert.strictEqual(await fallback.remainHours(), 7.5);
 });
 
+test('LG server answer: HHH:MM:SS, fallback only, cached, failures are null', async () => {
+  assert.strictEqual(core.parseSessionText('999:30:00', 0), 999.5);
+  assert.strictEqual(core.parseSessionText('999:60:00', 0), null);
+  const files = { '/t': TOKEN };
+  const readFile = (f, enc, cb) =>
+    f in files
+      ? cb(null, files[f])
+      : cb(Object.assign(new Error('x'), { code: 'ENOENT' }));
+  let calls = 0;
+  let clock = 0;
+  let answer = '{"result":"success","errorCode":"200","errorMsg":"999:34:51"}';
+  const src = createSource({
+    readFile,
+    tokenFile: '/t',
+    sessionFile: '/nope',
+    now: () => clock,
+    callLuna: async () => null,
+    fetchLg: async (token) => {
+      calls++;
+      assert.strictEqual(token, TOKEN);
+      return answer;
+    }
+  });
+  assert.strictEqual(Math.round((await src.remainHours()) * 100) / 100, 999.58);
+  assert.strictEqual(src.remainSource(), 'lg-server');
+  clock += 11000;
+  await src.remainHours();
+  assert.strictEqual(calls, 1, 'LG is asked at most every 10 minutes');
+  clock += 600000;
+  answer =
+    '{"result":"fail","errorCode":"ERR_005","errorMsg":"Check user session"}';
+  assert.strictEqual(await src.remainHours(), null);
+  clock += 700000;
+  answer = 'not json';
+  assert.strictEqual(await src.remainHours(), null);
+  const noToken = createSource({
+    readFile,
+    tokenFile: '/nope',
+    sessionFile: '/nope',
+    fetchLg: async () => {
+      throw new Error('must not be called without a token');
+    }
+  });
+  assert.strictEqual(await noToken.remainHours(), null);
+});
+
 test('the http shell enforces the limits', async () => {
   const { server, port } = await listen(ctxFor('present'));
   try {

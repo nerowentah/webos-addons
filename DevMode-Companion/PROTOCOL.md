@@ -33,6 +33,7 @@ Every response closes the connection.
   "webos": "6.1.0",
   "devmode": true,
   "remain_hours": 980.2,
+  "remain_source": "tv",
   "token_present": true,
   "uptime_s": 3600,
   "rss_kb": 2100,
@@ -49,7 +50,8 @@ Every response closes the connection.
 | `mode`              | `"native"` or `"js"` | which backend answered                                                                                     |
 | `webos`             | string or null       | webOS release, if the TV tells                                                                             |
 | `devmode`           | bool or null         | whether a session token exists; null when the backend cannot tell                                          |
-| `remain_hours`      | number or null       | the TV's own session countdown, in hours                                                                   |
+| `remain_hours`      | number or null       | session countdown, in hours                                                                                |
+| `remain_source`     | string or null       | `tv` (luna/file) or `lg-server` (LG's session check); null when `remain_hours` is null                     |
 | `token_present`     | bool                 | whether `/v1/token` can serve a token right now                                                            |
 | `uptime_s`          | int                  | seconds since the service started                                                                          |
 | `rss_kb`            | int or null          | resident memory of the service                                                                             |

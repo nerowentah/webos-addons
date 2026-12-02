@@ -52,6 +52,14 @@ function parseSessionText(text, nowSeconds) {
   const value = String(text).trim();
   const m = /^(\d{1,4})h:([0-5]\d)m$/.exec(value);
   if (m) return parseInt(m[1], 10) + parseInt(m[2], 10) / 60;
+  const hms = /^(\d{1,4}):([0-5]\d):([0-5]\d)$/.exec(value); // LG server: "999:34:51"
+  if (hms) {
+    return (
+      parseInt(hms[1], 10) +
+      parseInt(hms[2], 10) / 60 +
+      parseInt(hms[3], 10) / 3600
+    );
+  }
   if (!/^\d+$/.test(value)) return null;
   let n = Number(value);
   if (n >= 1e12) n /= 1000;
@@ -131,6 +139,12 @@ async function stats(ctx) {
     webos: await ctx.source.webos(),
     devmode: t.state === 'present' ? true : t.state === 'absent' ? false : null,
     remain_hours: hours === null ? null : Math.round(hours * 10) / 10,
+    remain_source:
+      hours === null
+        ? null
+        : typeof ctx.source.remainSource === 'function'
+          ? ctx.source.remainSource()
+          : 'tv',
     token_present: t.state === 'present',
     uptime_s: Math.floor((ctx.now() - ctx.started) / 1000),
     rss_kb: ctx.rss(),
@@ -141,7 +155,12 @@ async function stats(ctx) {
     paired_contact_s: ctx.lastAuthAt
       ? Math.floor((ctx.now() - ctx.lastAuthAt) / 1000)
       : null,
-    last_error: lastError
+    last_error: lastError,
+    // Only while the time is unknown: what each source answers, to find a route.
+    session_probe:
+      hours === null && typeof ctx.source.probe === 'function'
+        ? await ctx.source.probe()
+        : undefined
   };
 }
 
