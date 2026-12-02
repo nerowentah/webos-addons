@@ -42,6 +42,7 @@ test('tvVersionFor maps internal to TV numbering', () => {
   assert.equal(tvVersionFor(6), 6);
   assert.equal(tvVersionFor(7), 22);
   assert.equal(tvVersionFor(10), 25);
+  assert.equal(tvVersionFor(11), 26);
   assert.equal(tvVersionFor(99), undefined);
 });
 
@@ -63,6 +64,13 @@ test('normalizeInternalVersion converts TV numbers to internal', () => {
   });
   assert.deepEqual(normalizeInternalVersion('25.1'), {
     version: 10,
+    scheme: 'tv'
+  });
+});
+
+test('normalizeInternalVersion maps webOS TV 26 to internal 11', () => {
+  assert.deepEqual(normalizeInternalVersion('26'), {
+    version: 11,
     scheme: 'tv'
   });
 });

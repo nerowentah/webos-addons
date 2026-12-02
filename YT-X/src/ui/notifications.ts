@@ -100,7 +100,7 @@ export function showNotification(
     }, FADE_MS);
     forgetCurrent();
     // Always removes the same wrapper node.
-    setTimeout(() => elm.remove(), 1000);
+    setTimeout(() => elm.remove(), FADE_MS + 200);
   };
 
   if (time > 0) removeTimer = setTimeout(remove, time);

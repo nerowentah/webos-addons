@@ -59,7 +59,8 @@ export function showOptionsPanel(
         ? candidate
         : null;
 
-    panel.style.display = 'block';
+    // 'flex' matches .ytx-ui-container in ui.css; 'block' would drop its column layout.
+    panel.style.display = 'flex';
     animatePanelIn(panel);
     panel.buildDeferredPages();
     panel.recalcDensity();
