@@ -132,7 +132,9 @@
       'Time left',
       v.remain_hours === null
         ? 'not available on this TV'
-        : v.remain_hours + ' h'
+        : v.remain_hours +
+            ' h' +
+            (v.remain_source === 'lg-server' ? ' (LG server)' : '')
     );
 
     var h = card('Home Assistant');
