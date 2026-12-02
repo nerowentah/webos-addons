@@ -25,18 +25,29 @@ function readSmall(file, readFile) {
 // tests need no TV; index.js supplies the webos-service one.
 function createSource(options) {
   const readFile = options.readFile || fs.readFile;
-  const callLuna = options.callLuna || function () { return Promise.resolve(null); };
+  const callLuna =
+    options.callLuna ||
+    function () {
+      return Promise.resolve(null);
+    };
   const now = options.now || Date.now;
   let cached = null;
 
   async function readHours() {
     const nowSeconds = now() / 1000;
     let answer = null;
-    try { answer = await callLuna(SESSION_URI, {}); } catch (e) { answer = null; }
+    try {
+      answer = await callLuna(SESSION_URI, {});
+    } catch (e) {
+      answer = null;
+    }
     const viaLuna = core.parseRemainSession(answer, nowSeconds);
     if (viaLuna !== null) return viaLuna;
     try {
-      return core.parseSessionText(await readSmall(options.sessionFile || SESSION_FILE, readFile), nowSeconds);
+      return core.parseSessionText(
+        await readSmall(options.sessionFile || SESSION_FILE, readFile),
+        nowSeconds
+      );
     } catch (e) {
       return null;
     }
@@ -47,10 +58,16 @@ function createSource(options) {
     // jail, so only an empty file means "Developer Mode is off".
     async token() {
       let text;
-      try { text = await readSmall(options.tokenFile || TOKEN_FILE, readFile); } catch (e) { return { state: 'unreadable' }; }
+      try {
+        text = await readSmall(options.tokenFile || TOKEN_FILE, readFile);
+      } catch (e) {
+        return { state: 'unreadable' };
+      }
       const t = text.trim();
       if (t === '') return { state: 'absent' };
-      return core.validToken(t) ? { state: 'present', token: t } : { state: 'unreadable' };
+      return core.validToken(t)
+        ? { state: 'present', token: t }
+        : { state: 'unreadable' };
     },
     async remainHours() {
       if (cached && now() - cached.at < CACHE_MS) return cached.value;
@@ -60,13 +77,23 @@ function createSource(options) {
     },
     async webos() {
       try {
-        const info = JSON.parse(await readSmall(options.osInfoFile || OS_INFO_FILE, readFile));
-        return typeof info.webos_release === 'string' ? info.webos_release : null;
+        const info = JSON.parse(
+          await readSmall(options.osInfoFile || OS_INFO_FILE, readFile)
+        );
+        return typeof info.webos_release === 'string'
+          ? info.webos_release
+          : null;
       } catch (e) {
         return null;
       }
-    },
+    }
   };
 }
 
-module.exports = { createSource, TOKEN_FILE, SESSION_FILE, SESSION_URI, OS_INFO_FILE };
+module.exports = {
+  createSource,
+  TOKEN_FILE,
+  SESSION_FILE,
+  SESSION_URI,
+  OS_INFO_FILE
+};

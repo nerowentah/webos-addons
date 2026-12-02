@@ -19,48 +19,65 @@ Every response closes the connection.
 ## Endpoints
 
 ### `GET /v1/health`
+
 `200`, `text/plain`, body `ok`. No auth.
 
 ### `GET /v1/stats`
+
 `200`, JSON, no auth. The session token is never in this answer.
 
 ```json
-{"v":1,"mode":"native","webos":"6.1.0","devmode":true,"remain_hours":980.2,
- "token_present":true,"uptime_s":3600,"rss_kb":2100,"token_reads":3,"last_token_read_s":42,"paired_contact_s":12,"last_error":null}
+{
+  "v": 1,
+  "mode": "native",
+  "webos": "6.1.0",
+  "devmode": true,
+  "remain_hours": 980.2,
+  "token_present": true,
+  "uptime_s": 3600,
+  "rss_kb": 2100,
+  "token_reads": 3,
+  "last_token_read_s": 42,
+  "paired_contact_s": 12,
+  "last_error": null
+}
 ```
 
-| field | type | meaning |
-| --- | --- | --- |
-| `v` | int | protocol version, `1` |
-| `mode` | `"native"` or `"js"` | which backend answered |
-| `webos` | string or null | webOS release, if the TV tells |
-| `devmode` | bool or null | whether a session token exists; null when the backend cannot tell |
-| `remain_hours` | number or null | the TV's own session countdown, in hours |
-| `token_present` | bool | whether `/v1/token` can serve a token right now |
-| `uptime_s` | int | seconds since the service started |
-| `rss_kb` | int or null | resident memory of the service |
-| `token_reads` | int | how many times `/v1/token` handed out the token since the service started |
-| `last_token_read_s` | int or null | seconds since the last such answer; null if none yet |
-| `paired_contact_s` | int or null | seconds since the last request that carried the right secret (`/v1/token` or `/v1/ping`); null if none yet |
-| `last_error` | string or null | short reason when a value is null |
+| field               | type                 | meaning                                                                                                    |
+| ------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `v`                 | int                  | protocol version, `1`                                                                                      |
+| `mode`              | `"native"` or `"js"` | which backend answered                                                                                     |
+| `webos`             | string or null       | webOS release, if the TV tells                                                                             |
+| `devmode`           | bool or null         | whether a session token exists; null when the backend cannot tell                                          |
+| `remain_hours`      | number or null       | the TV's own session countdown, in hours                                                                   |
+| `token_present`     | bool                 | whether `/v1/token` can serve a token right now                                                            |
+| `uptime_s`          | int                  | seconds since the service started                                                                          |
+| `rss_kb`            | int or null          | resident memory of the service                                                                             |
+| `token_reads`       | int                  | how many times `/v1/token` handed out the token since the service started                                  |
+| `last_token_read_s` | int or null          | seconds since the last such answer; null if none yet                                                       |
+| `paired_contact_s`  | int or null          | seconds since the last request that carried the right secret (`/v1/token` or `/v1/ping`); null if none yet |
+| `last_error`        | string or null       | short reason when a value is null                                                                          |
 
 Clients must ignore unknown fields. A null is "unknown", not an error.
 
 ### `GET /v1/ping`
+
 Header `Authorization: Bearer <secret>`. `200 {"ok":true}` when the secret is right; `401` and `429` as for `/v1/token`. It reads no token. The add-on calls it about once a minute while the TV is on, so the TV can show whether Home Assistant is connected.
 
 ### `GET /v1/token`
+
 Header `Authorization: Bearer <secret>` (the 12-character pairing secret).
 
-| status | body | meaning |
-| --- | --- | --- |
-| 200 | `{"token":"..."}` | the Developer Mode session token |
-| 401 | `{"error":"unauthorized"}` | missing or wrong secret |
-| 404 | `{"error":"no_token"}` | Developer Mode is off (no token on the TV) |
-| 404 | `{"error":"token_unavailable"}` | this backend cannot read the token (unrooted TVs, if the TV forbids it) |
-| 429 | `{"error":"locked"}` | too many wrong secrets |
+| status | body                            | meaning                                                                 |
+| ------ | ------------------------------- | ----------------------------------------------------------------------- |
+| 200    | `{"token":"..."}`               | the Developer Mode session token                                        |
+| 401    | `{"error":"unauthorized"}`      | missing or wrong secret                                                 |
+| 404    | `{"error":"no_token"}`          | Developer Mode is off (no token on the TV)                              |
+| 404    | `{"error":"token_unavailable"}` | this backend cannot read the token (unrooted TVs, if the TV forbids it) |
+| 429    | `{"error":"locked"}`            | too many wrong secrets                                                  |
 
 ### anything else
+
 `404 {"error":"not_found"}`.
 
 ## Pairing secret

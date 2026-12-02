@@ -5,13 +5,13 @@ the local network, so the Home Assistant add-on `lg-webos-devmode-mgmt` can read
 the token and the TV's own countdown without SSH, the key server or a passphrase.
 Target: webOS 6 to 26; tested only on webOS 11.2.0 so far (see "Status").
 
-| | Rooted TV (Homebrew Channel) | Unrooted TV (Developer Mode only) |
-| --- | --- | --- |
-| Backend | `native/`: Rust, static binary, std only, no `unsafe` | `service/` + `app/`: JS service and pairing app |
-| Memory | a few MB; bounded buffers, at most 4 connections | a Node process; tens of MB |
-| Session token | read from `/var/luna/preferences/devmode_enabled` | the same file; readable by the service on webOS 11.2.0 |
-| Time left | luna `devSessionTimeStatus` (public, then private bus), then `devSessionTime` | denied on webOS 11.2.0, so `null` |
-| Starts | at boot (`init.d`) | when the app is opened; again after every TV restart |
+|               | Rooted TV (Homebrew Channel)                                                  | Unrooted TV (Developer Mode only)                      |
+| ------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Backend       | `native/`: Rust, static binary, std only, no `unsafe`                         | `service/` + `app/`: JS service and pairing app        |
+| Memory        | a few MB; bounded buffers, at most 4 connections                              | a Node process; tens of MB                             |
+| Session token | read from `/var/luna/preferences/devmode_enabled`                             | the same file; readable by the service on webOS 11.2.0 |
+| Time left     | luna `devSessionTimeStatus` (public, then private bus), then `devSessionTime` | denied on webOS 11.2.0, so `null`                      |
+| Starts        | at boot (`init.d`)                                                            | when the app is opened; again after every TV restart   |
 
 Both speak the same protocol: see [PROTOCOL.md](PROTOCOL.md). The add-on tries
 the companion first and falls back to SSH, then to the saved token.

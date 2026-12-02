@@ -19,7 +19,8 @@ function secretFromBytes(bytes) {
 
 function isValidSecret(text) {
   if (typeof text !== 'string' || text.length !== SECRET_LEN) return false;
-  for (let i = 0; i < text.length; i++) if (ALPHABET.indexOf(text[i]) === -1) return false;
+  for (let i = 0; i < text.length; i++)
+    if (ALPHABET.indexOf(text[i]) === -1) return false;
   return true;
 }
 
@@ -64,7 +65,11 @@ function parseRemainSession(payload, nowSeconds) {
 }
 
 function errorBody(status, code) {
-  return { status: status, type: 'application/json', body: JSON.stringify({ error: code }) };
+  return {
+    status: status,
+    type: 'application/json',
+    body: JSON.stringify({ error: code })
+  };
 }
 
 function createContext(options) {
@@ -74,7 +79,11 @@ function createContext(options) {
     source: options.source, // promises: token() -> {state, token}, remainHours(), webos()
     started: options.now ? options.now() : Date.now(),
     now: options.now || Date.now,
-    rss: options.rss || function () { return Math.round(process.memoryUsage().rss / 1024); },
+    rss:
+      options.rss ||
+      function () {
+        return Math.round(process.memoryUsage().rss / 1024);
+      },
     failures: 0,
     lockedUntil: 0,
     tokenReads: 0,
@@ -87,7 +96,7 @@ function createContext(options) {
     paired: !!options.paired,
     onPaired: options.onPaired || function () {},
     listening: { state: 'starting', port: options.port || null },
-    addresses: options.addresses || localAddresses,
+    addresses: options.addresses || localAddresses
   };
 }
 
@@ -100,7 +109,9 @@ function localAddresses() {
         if (n.family === 'IPv4' && !n.internal) out.push(n.address);
       });
     });
-  } catch (e) { /* not visible from the service's sandbox */ }
+  } catch (e) {
+    /* not visible from the service's sandbox */
+  }
   return out;
 }
 
@@ -124,9 +135,13 @@ async function stats(ctx) {
     uptime_s: Math.floor((ctx.now() - ctx.started) / 1000),
     rss_kb: ctx.rss(),
     token_reads: ctx.tokenReads,
-    last_token_read_s: ctx.lastTokenRead ? Math.floor((ctx.now() - ctx.lastTokenRead) / 1000) : null,
-    paired_contact_s: ctx.lastAuthAt ? Math.floor((ctx.now() - ctx.lastAuthAt) / 1000) : null,
-    last_error: lastError,
+    last_token_read_s: ctx.lastTokenRead
+      ? Math.floor((ctx.now() - ctx.lastTokenRead) / 1000)
+      : null,
+    paired_contact_s: ctx.lastAuthAt
+      ? Math.floor((ctx.now() - ctx.lastAuthAt) / 1000)
+      : null,
+    last_error: lastError
   };
 }
 
@@ -138,7 +153,8 @@ function authenticate(ctx, bearer, ip) {
     ctx.lockedUntil = 0;
     ctx.failures = 0;
   }
-  if (bearer === null || bearer === undefined) return errorBody(401, 'unauthorized'); // no guess: not counted
+  if (bearer === null || bearer === undefined)
+    return errorBody(401, 'unauthorized'); // no guess: not counted
   if (!ctEq(bearer, ctx.secret)) {
     ctx.failures += 1;
     ctx.refused += 1;
@@ -163,9 +179,16 @@ async function token(ctx, bearer, ip) {
   if (t.state === 'present') {
     ctx.tokenReads += 1;
     ctx.lastTokenRead = ctx.now();
-    return { status: 200, type: 'application/json', body: JSON.stringify({ token: t.token }) };
+    return {
+      status: 200,
+      type: 'application/json',
+      body: JSON.stringify({ token: t.token })
+    };
   }
-  return errorBody(404, t.state === 'absent' ? 'no_token' : 'token_unavailable');
+  return errorBody(
+    404,
+    t.state === 'absent' ? 'no_token' : 'token_unavailable'
+  );
 }
 
 // `req` is {path, bearer, ip, localIp}; the answer is {status, type, body}.
@@ -173,13 +196,24 @@ async function respond(ctx, req) {
   const ip = cleanIp(req.ip);
   const localIp = cleanIp(req.localIp);
   if (localIp) ctx.lastLocalIp = localIp;
-  if (req.path === '/v1/health') return { status: 200, type: 'text/plain', body: 'ok' };
+  if (req.path === '/v1/health')
+    return { status: 200, type: 'text/plain', body: 'ok' };
   if (req.path === '/v1/stats') {
-    return { status: 200, type: 'application/json', body: JSON.stringify(await stats(ctx)) };
+    return {
+      status: 200,
+      type: 'application/json',
+      body: JSON.stringify(await stats(ctx))
+    };
   }
   if (req.path === '/v1/token') return token(ctx, req.bearer, ip);
   if (req.path === '/v1/ping') {
-    return authenticate(ctx, req.bearer, ip) || { status: 200, type: 'application/json', body: '{"ok":true}' };
+    return (
+      authenticate(ctx, req.bearer, ip) || {
+        status: 200,
+        type: 'application/json',
+        body: '{"ok":true}'
+      }
+    );
   }
   return errorBody(404, 'not_found');
 }
@@ -189,33 +223,62 @@ async function statusView(ctx) {
   const now = ctx.now();
   const t = await ctx.source.token();
   const hours = await ctx.source.remainHours();
-  const ago = function (at) { return at ? Math.floor((now - at) / 1000) : null; };
+  const ago = function (at) {
+    return at ? Math.floor((now - at) / 1000) : null;
+  };
   const seen = ago(ctx.lastAuthAt);
   let ha = 'waiting';
   if (seen !== null && seen <= CONNECTED_WINDOW_S) ha = 'connected';
   else if (ctx.paired) ha = 'paired_idle';
   const addresses = ctx.addresses().slice();
-  if (ctx.lastLocalIp && addresses.indexOf(ctx.lastLocalIp) === -1) addresses.push(ctx.lastLocalIp);
+  if (ctx.lastLocalIp && addresses.indexOf(ctx.lastLocalIp) === -1)
+    addresses.push(ctx.lastLocalIp);
   const port = ctx.listening.port;
   return {
-    service: { state: ctx.listening.state, port: port, uptime_s: Math.floor((now - ctx.started) / 1000), rss_kb: ctx.rss() },
+    service: {
+      state: ctx.listening.state,
+      port: port,
+      uptime_s: Math.floor((now - ctx.started) / 1000),
+      rss_kb: ctx.rss()
+    },
     addresses: addresses,
-    url: addresses.length && port ? 'http://' + addresses[0] + ':' + port : null,
-    devmode: t.state === 'present' ? 'on' : t.state === 'absent' ? 'off' : 'unreadable',
+    url:
+      addresses.length && port ? 'http://' + addresses[0] + ':' + port : null,
+    devmode:
+      t.state === 'present'
+        ? 'on'
+        : t.state === 'absent'
+          ? 'off'
+          : 'unreadable',
     remain_hours: hours === null ? null : Math.round(hours * 10) / 10,
     ha: { state: ha, last_seen_s: seen, last_ip: ctx.lastAuthIp },
     activity: {
       token_reads: ctx.tokenReads,
       last_token_read_s: ago(ctx.lastTokenRead),
       refused: ctx.refused,
-      last_refused_ip: ctx.lastRefusedIp,
+      last_refused_ip: ctx.lastRefusedIp
     },
-    paired: ctx.paired,
+    paired: ctx.paired
   };
 }
 
 module.exports = {
-  ALPHABET, SECRET_LEN, MAX_FAILURES, LOCKOUT_MS,
-  secretFromBytes, isValidSecret, newSecret, display, ctEq, validToken,
-  parseSessionText, parseRemainSession, errorBody, createContext, respond, statusView, cleanIp, CONNECTED_WINDOW_S,
+  ALPHABET,
+  SECRET_LEN,
+  MAX_FAILURES,
+  LOCKOUT_MS,
+  secretFromBytes,
+  isValidSecret,
+  newSecret,
+  display,
+  ctEq,
+  validToken,
+  parseSessionText,
+  parseRemainSession,
+  errorBody,
+  createContext,
+  respond,
+  statusView,
+  cleanIp,
+  CONNECTED_WINDOW_S
 };
