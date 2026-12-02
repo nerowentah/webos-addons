@@ -1,0 +1,9 @@
+{
+  "id": "org.webosbrew.devmodecompanion.service",
+  "description": "DevMode Companion service",
+  "services": [
+    {
+      "name": "org.webosbrew.devmodecompanion.service"
+    }
+  ]
+}

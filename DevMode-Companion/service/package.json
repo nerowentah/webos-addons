@@ -1,0 +1,11 @@
+{
+  "name": "org.webosbrew.devmodecompanion.service",
+  "version": "0.1.0",
+  "description": "LAN stats endpoint for LG webOS Developer Mode (unrooted backend)",
+  "main": "index.js",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/"
+  }
+}
