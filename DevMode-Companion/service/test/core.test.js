@@ -449,7 +449,8 @@ test('LG server answer: HHH:MM:SS, fallback only, cached, failures are null', as
   await src.remainHours();
   assert.strictEqual(calls, 1, 'LG is asked at most every 10 minutes');
   clock += 600000;
-  answer = '{"result":"fail","errorCode":"ERR_005","errorMsg":"Check user session"}';
+  answer =
+    '{"result":"fail","errorCode":"ERR_005","errorMsg":"Check user session"}';
   assert.strictEqual(await src.remainHours(), null);
   clock += 700000;
   answer = 'not json';
