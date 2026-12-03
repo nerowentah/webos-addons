@@ -37,3 +37,6 @@ YT-X/assets/*.png binary
 *.png binary
 *.ico binary
 *.ipk binary
+
+# Git hooks must stay LF or they fail to run.
+.githooks/* text eol=lf
