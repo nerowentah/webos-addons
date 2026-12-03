@@ -51,7 +51,7 @@ Every response closes the connection.
 | `webos`             | string or null       | webOS release, if the TV tells                                                                             |
 | `devmode`           | bool or null         | whether a session token exists; null when the backend cannot tell                                          |
 | `remain_hours`      | number or null       | session countdown, in hours                                                                                |
-| `remain_source`     | string or null       | `tv` (luna/file) or `lg-server` (LG's session check); null when `remain_hours` is null                      |
+| `remain_source`     | string or null       | `tv` (luna/file) or `lg-server` (LG's session check); null when `remain_hours` is null                     |
 | `token_present`     | bool                 | whether `/v1/token` can serve a token right now                                                            |
 | `uptime_s`          | int                  | seconds since the service started                                                                          |
 | `rss_kb`            | int or null          | resident memory of the service                                                                             |
