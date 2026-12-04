@@ -2,7 +2,7 @@
 // YouTube's D-pad focus order (it would steal tile hover focus), so this is the
 // keyboard way in. Registered in the capture phase, before YouTube's handlers.
 
-import { isOpenPanelKey, isSyntheticKey } from '../core/keys';
+import { consumeKey, isOpenPanelKey, isSyntheticKey } from '../core/keys';
 import { showOptionsPanel } from './panel-controller';
 import { panelState } from './panel-state';
 
@@ -27,8 +27,7 @@ export function initOpenShortcut(): void {
       ) {
         return;
       }
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
+      consumeKey(evt);
       showOptionsPanel(true, active instanceof HTMLElement ? active : null);
     },
     true

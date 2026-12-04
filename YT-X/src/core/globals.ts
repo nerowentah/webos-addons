@@ -2,7 +2,6 @@
 export interface PageUpdateDetail {
   isWatch: boolean;
   isShorts: boolean;
-  isAccountSelector: boolean;
   isSearch: boolean;
 }
 
@@ -40,10 +39,4 @@ export interface WebOSApi {
   libVersion?: string;
   /** Documented as a callback method; also probed as a plain object. */
   deviceInfo?: WebOSDeviceInfoFn | WebOSDeviceInfo;
-  /**
-   * The Luna IPC bridge, present when webOSTV.js is loaded; it cannot expose the panel's video-plane resolution, so it cannot substitute for deviceInfo.
-   */
-  service?: {
-    request?: (params: Record<string, unknown>) => Promise<unknown>;
-  };
 }

@@ -10,13 +10,19 @@ interface IdentityModule {
   rewriteDeviceCodeBody(url: string, body: unknown, full: string): unknown;
   castModelName(full: string): string;
   rewriteLoungeUrl(url: string, full: string): string;
+  isSafeFullModel(value: unknown): boolean;
+  requestUrl(input: unknown): string;
+  loungeDeviceInfo(url: string): string | undefined;
 }
 
 const {
   withFullModel,
   rewriteDeviceCodeBody,
   castModelName,
-  rewriteLoungeUrl
+  rewriteLoungeUrl,
+  isSafeFullModel,
+  requestUrl,
+  loungeDeviceInfo
 } = await loadSrc<IdentityModule>('native/device-model.ts');
 const URL_CODE = 'https://www.youtube.com/o/oauth2/device/code';
 const FULL = '65QNED86ASA.ATSFLJD';
@@ -65,4 +71,28 @@ test('lounge deviceInfo model becomes the Cast receiver name', () => {
   assert.equal(out.searchParams.get('name'), 'x');
   const other = 'https://www.youtube.com/api/other?deviceInfo=1';
   assert.equal(rewriteLoungeUrl(other, FULL), other);
+});
+
+test('isSafeFullModel accepts SKUs and refuses anything that could inject', () => {
+  assert.equal(isSafeFullModel(FULL), true);
+  assert.equal(isSafeFullModel('OLED65C3PUA'), true);
+  for (const bad of ['', '65QNED"', 'a b', 'x\ny', '<script>', '../x', 42]) {
+    assert.equal(isSafeFullModel(bad), false, String(bad));
+  }
+});
+
+test('requestUrl reads strings, Request-likes and URL objects', () => {
+  assert.equal(requestUrl(URL_CODE), URL_CODE);
+  assert.equal(requestUrl({ url: URL_CODE }), URL_CODE);
+  assert.equal(requestUrl(new URL(URL_CODE)), URL_CODE);
+});
+
+test('loungeDeviceInfo never throws on a malformed escape', () => {
+  const ok =
+    'https://www.youtube.com/api/lounge/bc/bind?deviceInfo=%7B%22a%22%3A1%7D';
+  assert.equal(loungeDeviceInfo(ok), '{"a":1}');
+  const bad =
+    'https://www.youtube.com/api/lounge/bc/bind?deviceInfo=%E0%A4%A&x=1';
+  assert.equal(loungeDeviceInfo(bad), '%E0%A4%A');
+  assert.equal(loungeDeviceInfo('https://www.youtube.com/'), undefined);
 });

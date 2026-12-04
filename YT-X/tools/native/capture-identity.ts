@@ -7,12 +7,14 @@
 // Start it, then sign in on the TV (phone code flow). It writes
 // dist/identity-<label>.md. Use --seconds 0 for the page's
 // identity dump only.
-import { writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { deviceArg, optionValue } from '../lib/args.ts';
+import { appPath } from '../lib/paths.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   connect,
-  connectToWebSocket,
+  connectToPort,
   runCli,
   HarnessError,
   type Session
@@ -27,11 +29,6 @@ import {
 } from './identity-capture.ts';
 
 const POLL_MS = 2000;
-
-function option(argv: readonly string[], name: string): string | undefined {
-  const i = argv.indexOf(name);
-  return i === -1 ? undefined : argv[i + 1];
-}
 
 async function install(session: Session): Promise<void> {
   const source = recorderSource();
@@ -94,19 +91,22 @@ ${blocks || '_none recorded_'}
 
 runCli(async () => {
   const argv = process.argv.slice(2);
-  const label = option(argv, '--label');
-  if (!label)
-    throw new HarnessError('usage: capture-identity.ts --label <name>');
-  const seconds = Number(option(argv, '--seconds') ?? '240');
-  const port = option(argv, '--port');
-  const device = option(argv, '-d');
+  const label = optionValue(argv, ['--label']);
+  // The label becomes part of a file name.
+  if (!label || !/^[\w-]+$/.test(label)) {
+    throw new HarnessError(
+      'usage: capture-identity.ts --label <name> (letters, digits, - and _)'
+    );
+  }
+  const seconds = Number(optionValue(argv, ['--seconds']) ?? '240');
+  const port = optionValue(argv, ['--port']);
   const out =
-    option(argv, '--out') ??
-    fileURLToPath(new URL(`../../dist/identity-${label}.md`, import.meta.url));
+    optionValue(argv, ['--out']) ?? appPath('dist', `identity-${label}.md`);
+  mkdirSync(dirname(out), { recursive: true });
 
   const session = port
-    ? await connectToWebSocket(`ws://127.0.0.1:${port}/`)
-    : await connect({ device });
+    ? await connectToPort(Number(port))
+    : await connect({ device: deviceArg(argv) });
   try {
     await install(session);
     const dump = JSON.parse(

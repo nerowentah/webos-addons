@@ -52,6 +52,25 @@ export interface ElementProps {
   [attribute: `aria-${string}` | `data-${string}`]: string | undefined;
 }
 
+/** Connected and laid out with a non-empty box (cheap: no style read). */
+export function hasBox(el: Element): boolean {
+  if (!el.isConnected) return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 || rect.height > 0;
+}
+
+/** hasBox, and not hidden by display, visibility or opacity. */
+export function isElementVisible(el: Element): boolean {
+  if (!hasBox(el)) return false;
+  const style = window.getComputedStyle(el);
+  return (
+    style.display !== 'none' &&
+    style.visibility !== 'hidden' &&
+    style.visibility !== 'collapse' &&
+    style.opacity !== '0'
+  );
+}
+
 export const createElement = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: ElementProps = {},

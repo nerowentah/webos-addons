@@ -12,6 +12,23 @@ export interface DeviceStrings {
   year: string;
 }
 
+/**
+ * The platform tokens a Cobalt UA carries on an LG TV. The native build patches
+ * them into the stock binary (deviceStringPatches) and the Cobalt-UA web build
+ * writes them into its UA template (tools/build/app-ua.ts COBALT_UA), so both
+ * builds identify the same way.
+ */
+export const NATIVE_UA_TOKENS = {
+  /** The OS slot (stock "X11; Linux x86_64"). */
+  os: 'Web0S; Linux',
+  /** The network-operator slot leading the device tail (stock "SystemIntegratorName"). */
+  operator: 'SmartTV',
+  /** The chipset slot (stock "ChipsetModelNumber"). */
+  chipset: 'O18',
+  /** The brand (stock "BrandName"). */
+  brand: 'LG'
+} as const;
+
 /** Defaults baked into the stock binary and what they should read instead on a webOS TV. */
 export function deviceStringPatches(
   strings: DeviceStrings
@@ -19,10 +36,10 @@ export function deviceStringPatches(
   return [
     ['DESKTOP', 'TV'],
     // The network-operator slot leads the device tail ("<operator>_TV_..."); "SmartTV" there puts the token Google's parser files LG sets under without touching the OS or model fields, which the Security page needs to name the device ("Web0S; SmartTV" in the OS slot lost the model name on the TV).
-    ['SystemIntegratorName', 'SmartTV'],
-    ['X11; Linux x86_64', 'Web0S; Linux'],
-    ['ChipsetModelNumber', 'O18'],
-    ['BrandName', 'LG'],
+    ['SystemIntegratorName', NATIVE_UA_TOKENS.operator],
+    ['X11; Linux x86_64', NATIVE_UA_TOKENS.os],
+    ['ChipsetModelNumber', NATIVE_UA_TOKENS.chipset],
+    ['BrandName', NATIVE_UA_TOKENS.brand],
     ['ModelName', strings.model],
     ['FirmwareVersion', strings.firmware]
   ];

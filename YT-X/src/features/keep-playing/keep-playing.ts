@@ -1,6 +1,8 @@
 // Two separate signals: YouTube's idle auto-pause goes through
 // HTMLVideoElement.pause (swallowed here), and the "Video paused. Continue
 // watching?" dialog is a popup we must click away separately.
+import { isElementVisible } from '../../ui/dom';
+import { isSyntheticKey, REMOTE_KEYS, sendKey } from '../../core/keys';
 import { configRead } from '../../config/config';
 import {
   isConfirmLabel,
@@ -9,11 +11,8 @@ import {
 import {
   getVideo,
   isShortsPage,
-  isSyntheticKey,
   isWatchPage,
-  REMOTE_KEYS,
-  SELECTORS,
-  sendKey
+  SELECTORS
 } from '../../core/utils';
 
 /** The slice of YouTube's player element this module calls. */
@@ -45,18 +44,6 @@ const isUserIdle = (): boolean => Date.now() - lastInteractionAt >= IDLE_MS;
 function markInteraction(e: Event): void {
   if (isSyntheticKey(e)) return;
   lastInteractionAt = Date.now();
-}
-
-function isElementVisible(el: Element): boolean {
-  const rect = el.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) return false;
-  const style = window.getComputedStyle(el);
-  return (
-    style.display !== 'none' &&
-    style.visibility !== 'hidden' &&
-    style.visibility !== 'collapse' &&
-    style.opacity !== '0'
-  );
 }
 
 function findDialogIn(root: ParentNode): Element | null {
@@ -215,13 +202,12 @@ if (typeof document !== 'undefined') {
     subtree: true
   });
 
+  // The video already playing; later ones are hooked by the play listener above.
   attach();
-  const attachTimer = setInterval(attach, 1000);
   const scanTimer = setInterval(scanForDialog, 2000);
 
   window.addEventListener('beforeunload', () => {
     observer.disconnect();
-    clearInterval(attachTimer);
     clearInterval(scanTimer);
   });
 }

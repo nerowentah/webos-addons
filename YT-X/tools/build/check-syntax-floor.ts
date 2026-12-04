@@ -13,6 +13,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as acorn from 'acorn';
+import { appPath } from '../lib/paths.ts';
 
 /** Syntax Chrome 79 (webOS 6) cannot parse. Everything else in the bundle is
  * either ES2019 or older, or natively supported (private fields, class fields). */
@@ -89,7 +90,7 @@ function walk(node: unknown, file: string, hits: Hit[]): void {
 }
 
 const argv = process.argv.slice(2);
-const files = argv.length ? argv : jsFiles('./dist');
+const files = argv.length ? argv : jsFiles(appPath('dist'));
 if (files.length === 0) {
   console.error('error: no JavaScript files to check (run the build first)');
   process.exit(1);

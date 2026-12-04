@@ -1,20 +1,17 @@
+import { flushLog, logEvent, pushRing } from './diag';
 import { panelState } from '../ui/panel-state';
 import { requestExit, requestPlaybackBack } from '../ui/exit-dialog';
 import { setPageCloseHandler } from '../platform/close-on-exit';
 import { shouldExitOnBack } from './exit-on-back';
+import { isCobaltUa } from '../platform/is-native';
 import { isBlackedOut } from '../platform/screen-off';
-import { REMOTE_KEYS, isSyntheticKey, sendKey } from './keys';
+import { consumeKey, REMOTE_KEYS, isSyntheticKey, sendKey } from './keys';
 import { SELECTORS, getVideo, isShortsPage, isWatchPage } from './utils';
 import {
   beginLeavePlayback,
   isLeavingPlayback,
   type LeaveSnapshot
 } from './leave-playback';
-
-/** Whether this page was served to the Cobalt user agent (a build-time choice, see tools/build/app-ua.ts). */
-function isCobaltUa(userAgent: string = navigator.userAgent): boolean {
-  return /\bCobalt\//.test(userAgent);
-}
 
 interface ExitTrace {
   at: number;
@@ -26,15 +23,14 @@ interface ExitTrace {
 /** Keeps the last exit requests in window.__ytxExit, so the debug port can show whether a close came from a cast handoff (see block-webos-cast.ts) before a guard is added. */
 function trace(via: ExitTrace['via']): void {
   try {
-    const host = window as unknown as { __ytxExit?: ExitTrace[] };
-    const log = (host.__ytxExit ??= []);
-    log.push({
-      at: Date.now(),
-      via,
-      hash: location.hash,
-      search: location.search
-    });
-    if (log.length > 8) log.shift();
+    logEvent('exit', `${via} ${location.hash.split('?')[0] ?? ''}`);
+    // The page may be gone before the debounced save.
+    flushLog();
+    pushRing<ExitTrace>(
+      '__ytxExit',
+      { at: Date.now(), via, hash: location.hash, search: location.search },
+      8
+    );
   } catch {
     // Tracing must never get in the way of exiting.
   }
@@ -48,10 +44,12 @@ interface LeaveTrace extends LeaveSnapshot {
 /** Keeps the last leave-playback Escapes in window.__ytxLeave, so the debug port shows which layer each Escape peeled. */
 function traceLeave(escape: number, snapshot: LeaveSnapshot): void {
   try {
-    const host = window as unknown as { __ytxLeave?: LeaveTrace[] };
-    const log = (host.__ytxLeave ??= []);
-    log.push({ at: Date.now(), escape, ...snapshot });
-    if (log.length > 12) log.shift();
+    logEvent('leave', String(escape));
+    pushRing<LeaveTrace>(
+      '__ytxLeave',
+      { at: Date.now(), escape, ...snapshot },
+      12
+    );
   } catch {
     // Tracing must never get in the way of leaving.
   }
@@ -126,8 +124,7 @@ export function initExitKeys(): void {
       if (onPlayerPage) {
         // Back on a player page asks first: Leave, Pause or Keep playing, so a
         // stray press never drops the video. Playback runs on behind the dialog.
-        evt.preventDefault();
-        evt.stopImmediatePropagation();
+        consumeKey(evt);
         backKeyHeld = true;
         if (evt.repeat || isLeavingPlayback()) return;
         requestPlaybackBack({
@@ -142,8 +139,7 @@ export function initExitKeys(): void {
         onPlayerPage
       });
       if (!atRoot && !cobalt) return;
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
+      consumeKey(evt);
       backKeyHeld = true;
       if (atRoot) {
         if (!evt.repeat) {
@@ -169,8 +165,7 @@ export function initExitKeys(): void {
         return;
       }
       backKeyHeld = false;
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
+      consumeKey(evt);
     },
     true
   );

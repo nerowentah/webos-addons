@@ -14,17 +14,16 @@
  *    harness before the app.
  */
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import appinfo from '../../assets/appinfo.json' with { type: 'json' };
+import { aresEntry, deviceFlags } from '../lib/ares.ts';
+import { deviceArg, positionals } from '../lib/args.ts';
 
-// Resolved against this file, not the cwd: the harness runs from the repo root too.
-const ARES_INSPECT = fileURLToPath(
-  new URL(
-    '../../node_modules/@webos-tools/cli/bin/ares-inspect.js',
-    import.meta.url
-  )
-);
+// Resolved against the app directory, not the cwd: the harness runs from the repo root too.
+const ARES_INSPECT = aresEntry('ares-inspect');
 const STARTUP_TIMEOUT_MS = 30_000;
+
+/** The port the native build's debugger is forwarded to by default (README). */
+export const NATIVE_DEBUG_PORT = 19222;
 
 export class HarnessError extends Error {}
 
@@ -106,12 +105,14 @@ function exceptionMessage(details: ExceptionDetails): string {
 export async function connect({
   device
 }: { device?: string | undefined } = {}): Promise<Session> {
-  const target = device ?? process.env['YTX_DEVICE'];
-  const args = [ARES_INSPECT, '-a', appinfo.id];
-  if (target) args.push('-d', target);
+  const target = device ?? deviceArg([]);
+  const args = [ARES_INSPECT, '-a', appinfo.id, ...deviceFlags(target)];
   const child = spawn(process.execPath, args, {
     stdio: ['ignore', 'pipe', 'pipe']
   });
+  // Every failure below must take the forwarder down with it, or it keeps the
+  // port (and, on Windows, outlives this process).
+  const kill = () => child.kill();
 
   const port = await new Promise<number>((resolve, reject) => {
     let out = '';
@@ -140,9 +141,17 @@ export async function connect({
         )
       );
     });
+  }).catch((error: unknown) => {
+    kill();
+    throw error;
   });
 
-  return connectToPort(port, () => child.kill());
+  try {
+    return await connectToPort(port, kill);
+  } catch (error) {
+    kill();
+    throw error;
+  }
 }
 
 /** Connect to a DevTools page target by its WebSocket URL. */
@@ -162,6 +171,16 @@ export async function connectToWebSocket(
     { resolve: (value: unknown) => void; reject: (reason: Error) => void }
   >();
   const log: string[] = [];
+  let closed = false;
+  // A socket that drops (the app exited, the forward died) fails every call
+  // still waiting instead of leaving it hanging.
+  ws.onclose = () => {
+    closed = true;
+    for (const waiting of pending.values()) {
+      waiting.reject(new HarnessError('DevTools socket closed'));
+    }
+    pending.clear();
+  };
   ws.onmessage = (ev) => {
     const msg = JSON.parse(String(ev.data)) as CdpMessage;
     const waiting = msg.id === undefined ? undefined : pending.get(msg.id);
@@ -186,6 +205,10 @@ export async function connectToWebSocket(
 
   const send = (method: string, params: object = {}): Promise<unknown> =>
     new Promise((resolve, reject) => {
+      if (closed) {
+        reject(new HarnessError('DevTools socket closed'));
+        return;
+      }
       const id = nextId++;
       pending.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params }));
@@ -250,12 +273,21 @@ export async function connectToWebSocket(
   };
 }
 
-/** Connect to the first page target of a DevTools endpoint on `port`. */
-export function connectToPort(
+/**
+ * Connect to the first page target of a DevTools endpoint on `port`; an
+ * endpoint without `/json` (Cobalt's) is tried as a bare WebSocket.
+ */
+export async function connectToPort(
   port: number,
   cleanup?: () => void
 ): Promise<Session> {
-  return findTarget(port).then((url) => connectToWebSocket(url, cleanup));
+  let url: string;
+  try {
+    url = await findTarget(port);
+  } catch {
+    url = `ws://127.0.0.1:${port}/`;
+  }
+  return connectToWebSocket(url, cleanup);
 }
 
 const DIAGNOSTICS = `(() => {
@@ -278,9 +310,14 @@ const DIAGNOSTICS = `(() => {
 export async function diagnostics(session: Session): Promise<Diagnostics> {
   // The probe above is the schema; the harness adds `metrics` and `recentLog`.
   const state = (await session.evaluate(DIAGNOSTICS)) as Diagnostics;
-  const { metrics } = (await session.send('Performance.getMetrics')) as {
-    metrics: { name: string; value: number }[];
-  };
+  let metrics: { name: string; value: number }[] = [];
+  try {
+    ({ metrics } = (await session.send('Performance.getMetrics')) as {
+      metrics: typeof metrics;
+    });
+  } catch {
+    // Cobalt's debugger has no Performance domain (see connectToWebSocket).
+  }
   const keep = ['JSHeapUsedSize', 'Nodes', 'LayoutCount', 'Documents'];
   state.metrics = Object.fromEntries(
     metrics.filter((m) => keep.includes(m.name)).map((m) => [m.name, m.value])
@@ -302,15 +339,16 @@ export function runCli(main: () => Promise<void>): void {
 if (import.meta.main) {
   runCli(async () => {
     const argv = process.argv.slice(2);
-    const di = argv.indexOf('-d');
-    const device = di >= 0 ? argv.splice(di, 2)[1] : undefined;
-    const session = await connect({ device });
+    const [command, expression] = positionals(argv, ['-d', '--device']);
+    const session = await connect({ device: deviceArg(argv) });
     try {
-      if (argv[0] === 'eval') {
-        if (!argv[1]) {
+      if (command === 'eval') {
+        if (!expression) {
           throw new HarnessError('usage: inspect.ts eval "<expression>"');
         }
-        console.log(JSON.stringify(await session.evaluate(argv[1]), null, 2));
+        console.log(
+          JSON.stringify(await session.evaluate(expression), null, 2)
+        );
       } else {
         console.log(JSON.stringify(await diagnostics(session), null, 2));
       }

@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { applyUserAgent, resolveUaMode } from './app-ua.ts';
+import { COBALT_UA, applyUserAgent, resolveUaMode } from './app-ua.ts';
 
 const TEMPLATE = '$browserName$/$browserVersion$ (webos template)';
 
@@ -45,4 +45,30 @@ test('cobalt mode bakes in the TV identity when given', () => {
 
 test('cobalt mode needs a vendorExtension object', () => {
   assert.throws(() => applyUserAgent({}, 'cobalt'), /vendorExtension/);
+});
+
+test('a baked identity is allowlisted and inserted literally', () => {
+  assert.throws(
+    () =>
+      applyUserAgent(appInfo(), 'cobalt', {
+        modelName: 'QNED86\r\nX-Evil: 1',
+        firmwareVersion: '33.31.75'
+      }),
+    /modelFull/
+  );
+  assert.throws(
+    () =>
+      applyUserAgent(appInfo(), 'cobalt', {
+        modelName: 'QNED86',
+        firmwareVersion: "$'"
+      }),
+    /firmware/
+  );
+});
+
+test('the Cobalt UA is unchanged by building it from the shared tokens', () => {
+  assert.equal(
+    COBALT_UA,
+    'Mozilla/5.0 (Web0S; Linux) Cobalt/24.lts.13.1032728-gold v8/8.8.278.8-jit gles Starboard/14, SmartTV_TV_O18/$firmwareVersion$ (LG, $modelName$, $networkMode$)'
+  );
 });

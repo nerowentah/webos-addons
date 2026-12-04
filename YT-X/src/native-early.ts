@@ -2,6 +2,8 @@
 // and installs the response hooks only; everything else (UI, features) comes
 // from the full bundle after load, because modules that wait for YouTube's
 // objects (top-level await) would otherwise hold these hooks back too.
+// preload-probe goes first: it starts the error log the rest reports into.
+import './native/preload-probe';
 import './platform/cobalt-polyfills';
 import './features/adblock/adblock';
 import './native/identity';

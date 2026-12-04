@@ -24,6 +24,7 @@ export const REMOTE_KEYS = Object.freeze({
   ENTER: def(13, 'Enter', 'Enter'),
   BACK: def(461, 'Back', ''),
   ESCAPE: def(27, 'Escape', 'Escape'),
+  SPACE: def(32, ' ', 'Space'),
   LEFT: def(37, 'ArrowLeft', 'ArrowLeft'),
   UP: def(38, 'ArrowUp', 'ArrowUp'),
   RIGHT: def(39, 'ArrowRight', 'ArrowRight'),
@@ -45,6 +46,23 @@ export const REMOTE_KEYS = Object.freeze({
   8: def(56, '8', 'Digit8'),
   9: def(57, '9', 'Digit9')
 });
+
+/** An arrow key, as the panel's spatial navigation names it. */
+export type Direction = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+
+/** The four arrow keyCodes and the direction each moves. */
+export const ARROW_DIRECTIONS: ReadonlyMap<number, Direction> = new Map([
+  [REMOTE_KEYS.UP.keyCode, 'ArrowUp'],
+  [REMOTE_KEYS.DOWN.keyCode, 'ArrowDown'],
+  [REMOTE_KEYS.LEFT.keyCode, 'ArrowLeft'],
+  [REMOTE_KEYS.RIGHT.keyCode, 'ArrowRight']
+]);
+
+/** Takes a key press for YT-X: no default action, no other listener. */
+export function consumeKey(evt: Event): void {
+  evt.preventDefault();
+  evt.stopImmediatePropagation();
+}
 
 type ColorName = 'red' | 'green' | 'yellow' | 'blue';
 

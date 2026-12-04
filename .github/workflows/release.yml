@@ -96,6 +96,11 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      - name: Test and type-check
+        run: |
+          npm test
+          npm run type-check
+
       - name: Build and verify
         run: npm run verify
 
@@ -157,13 +162,32 @@ jobs:
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
+      # The allowlists native.ts applies, run from YT-X/tools/native/identity-values.ts
+      # itself, checked first so a bad dispatch fails here with a clear message.
+      - name: Validate dispatch inputs
+        env:
+          MODEL: ${{ inputs.model }}
+          MODEL_FULL: ${{ inputs.model_full }}
+          FIRMWARE: ${{ inputs.firmware }}
+          YEAR: ${{ inputs.year }}
+          RUNTIME_URL: ${{ inputs.runtime_url }}
+          RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1" >&2; exit 1; }
+          node tools/native/identity-values.ts "model=$MODEL" "modelFull=$MODEL_FULL" "firmware=$FIRMWARE" "year=$YEAR"
+          if [ -n "$RUNTIME_URL" ]; then
+            [[ "$RUNTIME_URL" =~ ^https:// ]] || fail "runtime_url must be https"
+            [[ "$RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]] || fail "runtime_sha256 must be 64 lowercase hex characters"
+          fi
+
       - name: Fetch the override runtime
         if: inputs.runtime_url != ''
         env:
           RUNTIME_URL: ${{ inputs.runtime_url }}
           RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
+        # runtime_url and runtime_sha256 were validated above.
         run: |
-          [ -n "$RUNTIME_SHA256" ] || { echo "runtime_sha256 is required with runtime_url" >&2; exit 1; }
           curl --fail --location --proto '=https' -o "$RUNNER_TEMP/runtime.ipk" "$RUNTIME_URL"
           echo "$RUNTIME_SHA256  $RUNNER_TEMP/runtime.ipk" | sha256sum --check -
 

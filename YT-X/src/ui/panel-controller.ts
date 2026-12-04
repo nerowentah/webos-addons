@@ -1,9 +1,7 @@
 // Opening and closing the options panel.
 
-import { configRead } from '../config/config';
 import { setBadgeHidden } from './badge';
 import { createOptionsPanel } from './options-panel';
-import { applyPanelCareMode } from './panel-care';
 import { animatePanelIn, animatePanelOut } from './panel-animation';
 import { panelState, syncSponsorBlockPanel } from './panel-state';
 
@@ -42,8 +40,6 @@ export function showOptionsPanel(
         showOptionsPanel(false)
       );
       document.body.appendChild(panel);
-
-      applyPanelCareMode(configRead('panelCareMode'));
     }
 
     const candidate =

@@ -101,6 +101,21 @@ export function normalizeInternalVersion(
   return { version: major, scheme: 'internal' };
 }
 
+/**
+ * The internal version from the UA's `$platformVersion$`, else from
+ * deviceInfo's `sdkVersion`. The Cobalt user agents (the `ua=cobalt` web build
+ * and the native build) carry no `webOS-x.y` token, so without the fallback
+ * every version gate reads them as unknown.
+ */
+export function resolveInternalVersion(
+  uaVersion: string | undefined,
+  sdkVersion: string | undefined
+): NormalizedVersion {
+  const fromUa = normalizeInternalVersion(uaVersion);
+  if (fromUa.scheme !== 'unrecognised') return fromUa;
+  return normalizeInternalVersion(sdkVersion);
+}
+
 /* --------------------------------------------------------- codec matrix --- */
 
 /** Every video codec token the app knows about, newest codec last. */

@@ -7,12 +7,10 @@
 //   stray press.
 
 import { PANEL } from '../config/ui-text';
-import { configRead } from '../config/config';
-import { isSyntheticKey } from '../core/keys';
+import { consumeKey, isSyntheticKey } from '../core/keys';
 import { isClosing } from '../platform/app-close';
 import { forceClose } from '../platform/close-on-exit';
 import { isBlackedOut } from '../platform/screen-off';
-import { resolvePanelCareMode } from '../platform/tv-specs';
 import { createElement } from './dom';
 import {
   DEFAULT_EXIT_CHOICE,
@@ -36,11 +34,6 @@ interface OpenDialog {
 }
 
 let open: OpenDialog | null = null;
-
-const consume = (evt: Event): void => {
-  evt.preventDefault();
-  evt.stopImmediatePropagation();
-};
 
 function setFocus(dialog: OpenDialog, choice: string): void {
   dialog.focus = choice;
@@ -67,14 +60,13 @@ function settle(choice: string): void {
 }
 
 /** Whether a Back dialog is up; Back presses are then the dialog's, not the page's. */
-export const isExitDialogOpen = (): boolean => open !== null;
 
 function onKey(evt: KeyboardEvent): void {
   const dialog = open;
   if (!dialog) return;
   // The dialog is modal: every real key press is ours, whether or not it does anything.
   if (isSyntheticKey(evt)) return;
-  consume(evt);
+  consumeKey(evt);
   if (evt.repeat) return;
   const step = exitDialogKey(
     evt.keyCode,
@@ -109,11 +101,10 @@ function showDialog(
       }
     });
   }
-  const care = resolvePanelCareMode(configRead('panelCareMode'));
   const root = createElement(
     'div',
     {
-      class: `ytx-exit-dialog${care === 'oled' ? ' oled-care' : care === 'qned' ? ' qned-care' : ''}`,
+      class: 'ytx-exit-dialog',
       role: 'alertdialog',
       'aria-modal': 'true',
       'aria-label': title

@@ -9,9 +9,9 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
+import { appPath } from '../lib/paths.ts';
 import {
   collectSnapshot,
   DEFAULT_TIME_S,
@@ -36,8 +36,7 @@ async function main(): Promise<void> {
   if (!(timeS >= 0)) {
     throw new HarnessError('--time must be a number of seconds >= 0');
   }
-  const out =
-    values.out ?? fileURLToPath(new URL('../../.ytx-compare', import.meta.url));
+  const out = values.out ?? appPath('.ytx-compare');
   await mkdir(out, { recursive: true });
 
   const session = await connect({ device: values.d });

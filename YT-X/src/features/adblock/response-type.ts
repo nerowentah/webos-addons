@@ -75,3 +75,56 @@ export function detectResponseType(data: unknown): ResponseType | null {
   }
   return null;
 }
+
+/** Where each response shape keeps its section list (a `sectionListRenderer`-like object), shared by rows-ahead.ts and thumbnail-quality.ts. */
+export const SECTION_LIST_PATHS = {
+  HOME: [
+    'contents',
+    'tvBrowseRenderer',
+    'content',
+    'tvSurfaceContentRenderer',
+    'content',
+    'sectionListRenderer'
+  ],
+  SEARCH: ['contents', 'sectionListRenderer'],
+  CONT_SECTION: ['continuationContents', 'sectionListContinuation'],
+  CONT_TVSURFACE: [
+    'continuationContents',
+    'tvSurfaceContentContinuation',
+    'content',
+    'sectionListRenderer'
+  ]
+} as const;
+
+/** The sections of a BROWSE_TABS response. */
+export const BROWSE_TABS_SECTIONS = [
+  'contents',
+  'tvBrowseRenderer',
+  'content',
+  'tvSecondaryNavRenderer',
+  'sections'
+] as const;
+
+/** Calls `visit` with each tab's section list of a BROWSE_TABS response, in both content shapes. */
+export function forEachTabSectionList(
+  sections: unknown,
+  visit: (sectionList: unknown) => void
+): void {
+  if (!isArray(sections)) return;
+  for (const section of sections) {
+    const tabs = getByPath(section, ['tvSecondaryNavSectionRenderer', 'tabs']);
+    if (!isArray(tabs)) continue;
+    for (const tab of tabs) {
+      const content = getByPath(tab, ['tabRenderer', 'content']);
+      if (!content) continue;
+      visit(getByPath(content, ['sectionListRenderer']));
+      visit(
+        getByPath(content, [
+          'tvSurfaceContentRenderer',
+          'content',
+          'sectionListRenderer'
+        ])
+      );
+    }
+  }
+}

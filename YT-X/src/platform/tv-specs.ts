@@ -1,12 +1,14 @@
 /**
- * TV specification detection and UI scaling. See webos-caps.ts for the
- * graphics-plane / video-plane model this module relies on.
+ * TV specification detection. See webos-caps.ts for the graphics-plane /
+ * video-plane model this module relies on. The live specs are also kept in
+ * `window.__ytxSpecs` for the debug port.
  */
 
-import { getDeviceInfo, getLibVersion, hasLunaBridge } from './webos-device';
+import { hasPalmBridge } from './luna';
+import { getDeviceInfo, getLibVersion } from './webos-device';
 import {
   compareVersions,
-  normalizeInternalVersion,
+  resolveInternalVersion,
   tvVersionFor
 } from './webos-caps';
 import type { VersionScheme, WebOSVersion } from './webos-caps';
@@ -20,12 +22,9 @@ import {
 
 /**
  * The space the YouTube TV UI is authored against. Fixed at 1920x1080 even on
- * the 720p package (both surfaces lay out in vh and shrink together); deriving
- * it from the canvas would make the calibration divide a ratio by itself.
+ * the 720p package (both surfaces lay out in vh and shrink together).
  */
 const DESIGN_HEIGHT = 1080;
-
-const DESIGN_FONT_SIZE = 16;
 
 type PanelClass = 'sd' | 'fhd' | 'uhd' | '8k' | 'unknown';
 
@@ -46,8 +45,6 @@ interface TVSpecs {
 
   /** graphicsHeight / DESIGN_HEIGHT. 1 on the 1920x1080 package, 0.667 on 1280x720. */
   viewportRatio: number;
-  /** min(viewportRatio, 1); diagnostics only — it once drove --ytx-ui-scale. */
-  renderScale: number;
 
   panelClass: PanelClass;
 
@@ -82,6 +79,7 @@ function parseModel(ua: string): string | undefined {
   const start = ua.indexOf('(LG, ');
   if (start === -1) return undefined;
   // The model ends at the next comma, or at the closing bracket when the tail has no network field (the native Cobalt launcher's).
+  // Natively it is the binary's 9-character slot ("QNED86ASA", no size digits; tools/native/native-device.ts elfModelName), or the literal "ModelName" in a package built without device strings; the web builds carry the full model ("65QNED86ASA").
   const comma = ua.indexOf(',', start + 5);
   const end = comma === -1 ? ua.indexOf(')', start + 5) : comma;
   if (end === -1) return undefined;
@@ -97,10 +95,6 @@ function parseFirmware(ua: string): string | undefined {
 function parseRawPlatformVersion(ua: string): string | undefined {
   const match = /webOS-([0-9.]+)/i.exec(ua);
   return match?.[1];
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
 }
 
 /**
@@ -138,8 +132,8 @@ let deviceInfo: WebOSDeviceInfo | null = null;
 
 /**
  * Everything the current environment can tell us. Synchronous on purpose: the
- * canvas and UA exist at module-evaluation time, which is what lets
- * block-webos-cast.ts decide then.
+ * canvas and UA exist at module-evaluation time, so callers have a first answer
+ * before deviceInfo arrives.
  */
 function computeSpecs(): TVSpecs {
   const graphicsWidth = window.innerWidth || 0;
@@ -148,15 +142,17 @@ function computeSpecs(): TVSpecs {
   const model = parseModel(UA);
   const firmware = parseFirmware(UA);
   const platformVersion = parseRawPlatformVersion(UA);
+  const info = deviceInfo;
+  const sdkVersion = readText(info?.sdkVersion);
+  // The Cobalt UAs have no `webOS-x.y`; deviceInfo's sdkVersion fills in once it arrives.
   const { version: internalVersion, scheme: versionScheme } =
-    normalizeInternalVersion(platformVersion);
+    resolveInternalVersion(platformVersion, sdkVersion);
   const tvVersion = tvVersionFor(internalVersion);
   const libVersion = getLibVersion();
 
   // The video plane: deviceInfo only. window.screen is undocumented on webOS,
   // a fallback for when the API is unavailable - never a max() against the
-  // canvas, since blending the planes fed a 4K number into the UI scale.
-  const info = deviceInfo;
+  // canvas, which would blend the two planes.
   const platformPlayback =
     info !== undefined &&
     info !== null &&
@@ -181,7 +177,6 @@ function computeSpecs(): TVSpecs {
   const uhd = readFlag(info?.uhd);
   const uhd8K = readFlag(info?.uhd8K);
   const deviceModel = readText(info?.modelName);
-  const sdkVersion = readText(info?.sdkVersion);
 
   return {
     graphicsWidth,
@@ -191,14 +186,13 @@ function computeSpecs(): TVSpecs {
     playbackSource,
     devicePixelRatio: window.devicePixelRatio || 1,
     viewportRatio,
-    renderScale: Math.min(viewportRatio, 1),
     panelClass: detectPanelClass(playbackHeight, uhd, uhd8K),
     internalVersion,
     versionScheme,
     panelOled: readFlag(info?.oled),
     panelUhd: uhd,
     panelUhd8K: uhd8K,
-    lunaAvailable: hasLunaBridge(),
+    lunaAvailable: hasPalmBridge(),
     ...(model !== undefined ? { model } : {}),
     ...(firmware !== undefined ? { firmware } : {}),
     ...(platformVersion !== undefined ? { platformVersion } : {}),
@@ -209,15 +203,6 @@ function computeSpecs(): TVSpecs {
     ...(sdkVersion !== undefined ? { sdkVersion } : {}),
     ...(libVersion !== undefined ? { libVersion } : {})
   };
-}
-
-function applyToDocument() {
-  const root = document.documentElement;
-  if (!root) return;
-
-  // --ytx-ui-scale is the single density knob, written here so every consumer
-  // reads one value from one place.
-  root.style.setProperty('--ytx-ui-scale', String(computeCalibratedScale()));
 }
 
 let currentSpecs: TVSpecs | undefined;
@@ -232,7 +217,7 @@ export function getTVSpecs(): TVSpecs | undefined {
 
 function update() {
   currentSpecs = computeSpecs();
-  applyToDocument();
+  (window as { __ytxSpecs?: TVSpecs }).__ytxSpecs = currentSpecs;
 
   for (const listener of changeListeners) {
     try {
@@ -247,43 +232,6 @@ const changeListeners = new Set<() => void>();
 
 export function addTVSpecsChangeListener(listener: () => void): void {
   changeListeners.add(listener);
-}
-
-/**
- * A density that tracks the site's own zoom: the raw root-font ratio divided by
- * the viewport ratio cancels the part the viewport explains (both surfaces lay
- * out in vh) and leaves only the site's own zoom — the one residue worth
- * acting on. A panel quantity must never divide this ratio again.
- */
-function computeCalibratedScale(): number {
-  const specs = currentSpecs;
-  if (specs === undefined) return 1;
-
-  const viewportRatio = specs.viewportRatio;
-  if (!isFinite(viewportRatio) || viewportRatio <= 0) return 1;
-
-  let siteZoom = 1;
-  try {
-    const rootFont = parseFloat(
-      getComputedStyle(document.documentElement).fontSize
-    );
-    if (isFinite(rootFont) && rootFont > 0) {
-      siteZoom = rootFont / DESIGN_FONT_SIZE;
-    }
-  } catch {
-    // A throwing probe (or a missing documentElement) means "unknown": keep 1.
-  }
-
-  return clamp(siteZoom / viewportRatio, 0.75, 2);
-}
-
-/**
- * Re-apply the calibrated scale. Exported for callers that know something
- * startup does not — chiefly the options panel, which can only measure site
- * zoom after the site's stylesheets have applied.
- */
-export function refreshUIScale(): void {
-  applyToDocument();
 }
 
 /** The care mode for this TV: the stored choice, else the detected panel. */
@@ -301,7 +249,8 @@ export function resolvePanelCareMode(
  * Whether this firmware's built-in Google Cast ("cast core") overlay conflicts
  * with the app (webosbrew/youtube-webos #343; firmware 33.21.85 / platform
  * 10.2.0). A behavioural gate, not a capability check, so it stays on the
- * synchronous UA path; block-webos-cast.ts calls it at module evaluation.
+ * synchronous UA path; block-webos-cast.ts asks per request, so a Cobalt UA
+ * (no webOS version in it) is answered once deviceInfo has arrived.
  */
 export function hasCastCoreConflict(): boolean {
   const specs = currentSpecs;
@@ -322,11 +271,7 @@ export function hasCastCoreConflict(): boolean {
 
 /* -------------------------------------------------------- async enrichment --- */
 
-/**
- * Ask the platform for the video plane, once, then republish: update() then
- * re-measures the calibrated scale (stylesheets now applied) and notifies the
- * panel-care listeners.
- */
+/** Ask the platform for the video plane and panel, once, then republish to the listeners (panel care, force-codec). */
 async function enrichFromDevice(): Promise<void> {
   const info = await getDeviceInfo();
 
@@ -351,12 +296,5 @@ window.addEventListener('resize', () => {
 window.addEventListener('orientationchange', update);
 
 update();
-
-// The calibrated scale reads the site's computed root font, meaningless until
-// YouTube's stylesheets apply; re-measuring on DOMContentLoaded closes that gap
-// for the userScript copy, which is the one that draws the panel.
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', () => update(), { once: true });
-}
 
 void enrichFromDevice();

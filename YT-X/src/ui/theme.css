@@ -1,5 +1,5 @@
 /* Page-level toggles and panel-care themes. The html.* classes are set by
-   initGlobalToggles() / applyPanelCareMode() in ui.ts. */
+   initGlobalToggles() / applyPanelCareMode() in panel-care.ts. */
 
 /* Disable Animations. Scoped to YouTube's own app root, so the settings
    panel and notifications (all on <body>) keep theirs. Near-zero
