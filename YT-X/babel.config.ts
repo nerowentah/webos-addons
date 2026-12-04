@@ -27,7 +27,9 @@ function makeConfig(api: ConfigAPI): InputOptions {
         }
       ],
       [
-        // structuredClone (src/youtube/hooks/json-stringify.ts) predates the Chrome 79 floor.
+        // Pure (non-global) core-js fills for any API the source uses that the
+        // Chrome 79 floor (.browserslistrc) lacks; usage-based, so none are
+        // bundled unless needed.
         'polyfill-corejs3',
         {
           method: 'usage-pure',

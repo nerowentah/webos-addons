@@ -1,42 +1,43 @@
+// The web app's bundle (webOS UA and Cobalt UA builds; tools/build/app-ua.ts).
+// The module list is shared with the native build (modules.ts); only the slots
+// below differ.
 import './platform/cobalt-polyfills';
-import { handleRelaunch } from './core/utils';
+import { startLifecycleLog } from './core/lifecycle-log';
+import { listenForRelaunch, loadModules } from './core/module-loader';
+import { featureModules } from './modules';
 
-document.addEventListener(
-  'webOSRelaunch',
-  (evt) => {
-    handleRelaunch(evt.detail);
-  },
-  true
+startLifecycleLog();
+listenForRelaunch();
+
+loadModules(
+  featureModules({
+    // The webOS browser's video plane cannot compose a browse preview.
+    styles: [
+      {
+        name: './styles/inline-preview-fix.css',
+        load: () =>
+          import(/* webpackMode: "eager" */ './styles/inline-preview-fix.css')
+      }
+    ],
+    previews: [
+      {
+        name: './features/playback/previews',
+        load: () =>
+          import(/* webpackMode: "eager" */ './features/playback/previews')
+      }
+    ],
+    // Cobalt builds drop SponsorBlock: the page CSP there blocks its servers.
+    // A constant condition, so webpack leaves the module out of those bundles.
+    extras: __YTX_SPONSORBLOCK__
+      ? [
+          {
+            name: './features/sponsorblock/sponsorblock',
+            load: () =>
+              import(
+                /* webpackMode: "eager" */ './features/sponsorblock/sponsorblock'
+              )
+          }
+        ]
+      : []
+  })
 );
-
-import './youtube/app_api/index';
-import './features/adblock/adblock';
-import './youtube/hooks/json-stringify';
-import './features/adblock/shorts';
-import './features/adblock/members-only';
-import './ui/ui';
-import './styles/font-fix.css';
-import './features/adblock/thumbnail-quality';
-import './platform/screensaver-fix';
-import './styles/hide-offers.css';
-import './styles/inline-preview-fix.css';
-import './features/playback/video-quality';
-import './youtube/mods/lang-settings-fix';
-import './features/adblock/remove-endscreen';
-import './features/playback/force-codec';
-import './features/playback/playback-speed';
-import './features/playback/previews';
-import './features/keep-playing/keep-playing';
-import './youtube/hooks';
-import './platform/block-webos-cast';
-import './platform/close-on-exit';
-import './youtube/mods/auto-account-select';
-import './ui/time-remaining';
-import './features/keyboard-search/keyboard-search';
-
-// Cobalt builds drop SponsorBlock: the page CSP there blocks its servers.
-if (__YTX_SPONSORBLOCK__) {
-  void import(
-    /* webpackMode: "eager" */ './features/sponsorblock/sponsorblock'
-  );
-}

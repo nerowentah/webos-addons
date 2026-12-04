@@ -4,8 +4,15 @@
 // is rewritten, and only when the setup tool injected a full model.
 
 /* eslint-disable @typescript-eslint/unbound-method -- the originals are always invoked with .call/.apply */
+import { pushRing } from '../core/diag';
 import { claimHook } from '../core/hook-once';
-import { rewriteDeviceCodeBody, rewriteLoungeUrl } from './device-model';
+import {
+  isSafeFullModel,
+  loungeDeviceInfo,
+  requestUrl,
+  rewriteDeviceCodeBody,
+  rewriteLoungeUrl
+} from './device-model';
 
 interface XhrWithUrl extends XMLHttpRequest {
   __ytxUrl?: string;
@@ -13,16 +20,20 @@ interface XhrWithUrl extends XMLHttpRequest {
 
 /** Keeps the deviceInfo of each lounge request the hook saw, to check from the debug port. */
 function logLounge(via: string, url: string): void {
-  const match = /[?&]deviceInfo=([^&#]*)/.exec(url);
-  if (!match) return;
-  const holder = globalThis as { __ytxLounge?: string[] };
-  const log = (holder.__ytxLounge ??= []);
-  log.push(`${via} ${decodeURIComponent(match[1] ?? '')}`);
-  if (log.length > 6) log.shift();
+  const info = loungeDeviceInfo(url);
+  if (info === undefined) return;
+  pushRing('__ytxLounge', `${via} ${info}`, 6);
 }
 
+const isRequest = (value: unknown): value is Request =>
+  typeof Request !== 'undefined' && value instanceof Request;
+
+/**
+ * Every patched call falls back to the page's own arguments if the rewrite
+ * throws: a YT-X failure must never cost YouTube a request.
+ */
 function installDeviceModelHook(fullModel: string): void {
-  if (!fullModel || !claimHook('device-model')) return;
+  if (!claimHook('device-model')) return;
 
   const proto = XMLHttpRequest.prototype;
   const nativeOpen = proto.open;
@@ -33,47 +44,58 @@ function installDeviceModelHook(fullModel: string): void {
     url: string | URL,
     ...rest: unknown[]
   ) {
-    this.__ytxUrl = rewriteLoungeUrl(String(url), fullModel);
-    logLounge('xhr', this.__ytxUrl);
+    let target: string | URL = url;
+    try {
+      this.__ytxUrl = rewriteLoungeUrl(String(url), fullModel);
+      target = this.__ytxUrl;
+      logLounge('xhr', this.__ytxUrl);
+    } catch {
+      delete this.__ytxUrl;
+    }
     return (nativeOpen as (...args: unknown[]) => void).call(
       this,
       method,
-      this.__ytxUrl,
+      target,
       ...rest
     );
   } as typeof proto.open;
   proto.send = function send(this: XhrWithUrl, body?: never) {
-    const next = rewriteDeviceCodeBody(this.__ytxUrl ?? '', body, fullModel);
+    let next: unknown;
+    try {
+      next = rewriteDeviceCodeBody(this.__ytxUrl ?? '', body, fullModel);
+    } catch {
+      next = body;
+    }
     return nativeSend.call(this, next as never);
   };
 
   if (typeof window.fetch === 'function') {
     const nativeFetch = window.fetch;
     window.fetch = function fetchPatched(input, init) {
-      const url = typeof input === 'string' ? input : (input as Request).url;
-      if (init && typeof init.body === 'string') {
-        init = {
-          ...init,
-          body: rewriteDeviceCodeBody(url, init.body, fullModel) as string
-        };
-      }
       let target: RequestInfo | URL = input;
-      if (typeof input === 'string') {
-        target = rewriteLoungeUrl(input, fullModel);
-      } else if (typeof (input as Request).url === 'string') {
-        const rewritten = rewriteLoungeUrl((input as Request).url, fullModel);
-        if (rewritten !== (input as Request).url) {
-          target = new Request(rewritten, input as Request);
+      let options = init;
+      try {
+        const url = requestUrl(input);
+        if (options && typeof options.body === 'string') {
+          options = {
+            ...options,
+            body: rewriteDeviceCodeBody(url, options.body, fullModel) as string
+          };
         }
+        const rewritten = rewriteLoungeUrl(url, fullModel);
+        if (rewritten !== url) {
+          // A Request keeps its method, headers and body; a string or URL becomes the new string.
+          target = isRequest(input) ? new Request(rewritten, input) : rewritten;
+        }
+        logLounge('fetch', rewritten);
+      } catch {
+        target = input;
+        options = init;
       }
-      logLounge(
-        'fetch',
-        typeof target === 'string' ? target : (target as Request).url
-      );
-      return nativeFetch.call(this, target, init);
+      return nativeFetch.call(this, target, options);
     };
   }
 }
 
 const injected = (globalThis as { __ytxFullModel?: unknown }).__ytxFullModel;
-if (typeof injected === 'string') installDeviceModelHook(injected);
+if (isSafeFullModel(injected)) installDeviceModelHook(injected);

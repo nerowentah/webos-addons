@@ -38,7 +38,6 @@ export function createConfigCheckbox(key: BoolKey): HTMLLabelElement {
   };
   const elmInput: HTMLInputElement = createElement('input', {
     type: 'checkbox',
-    checked: configRead(key),
     disabled: inactive,
     events: {
       change: () => {
@@ -50,12 +49,14 @@ export function createConfigCheckbox(key: BoolKey): HTMLLabelElement {
       blur: () => elmLabel.classList.remove('ytx-focused')
     }
   });
+  // One path for every way the value can change: now, on a page show, on a write.
   const syncFromConfig = (): void => {
     elmInput.checked = configRead(key);
     syncChecked();
   };
   syncFromConfig();
   checkboxSyncs.add(syncFromConfig);
+  configAddChangeListener(key, syncFromConfig);
 
   const labelContent = createElement(
     'div',
@@ -71,11 +72,6 @@ export function createConfigCheckbox(key: BoolKey): HTMLLabelElement {
     labelContent
   );
   elmLabel.dataset['sortKey'] = configGetDesc(key);
-
-  configAddChangeListener(key, (evt) => {
-    elmInput.checked = evt.detail.newValue;
-    syncChecked();
-  });
 
   return elmLabel;
 }
@@ -178,16 +174,13 @@ export function createSection(
   );
 }
 
-function createGenericControlRow(
+/** A "< value >" row; OK (click) steps forward like the right arrow. */
+function createCycleRow(
   labelText: string,
   displayValueGetter: () => string,
   onLeft: () => void,
   onRight: () => void,
-  onClick: () => void,
-  getState: () => { index: number; count: number } = () => ({
-    index: 0,
-    count: 1
-  })
+  getState: () => { index: number; count: number }
 ): { container: HTMLDivElement; updateDisplay: () => void } {
   const valueText = createElement('span', { class: 'current-value' });
   const row: { el?: HTMLElement } = {};
@@ -210,7 +203,7 @@ function createGenericControlRow(
       role: 'spinbutton',
       'aria-label': labelText,
       events: {
-        click: () => onClick()
+        click: () => onRight()
       }
     },
     createElement('span', {
@@ -256,9 +249,9 @@ function createGenericControlRow(
 type CycleKey =
   'panelCareMode' | 'forceVideoCodec' | 'uiTextScale' | 'playbackSpeed';
 
-function createCycleControl<K extends CycleKey>(
+/** A cycle row for `configKey`, labelled with its description; it lines up with the checkbox rows around it. */
+export function createCycleControl<K extends CycleKey>(
   configKey: K,
-  labelText: string,
   displayMap: Record<ConfigValues[K], string>
 ): HTMLDivElement {
   const modesArray = Object.keys(displayMap) as ConfigValues[K][];
@@ -276,11 +269,10 @@ function createCycleControl<K extends CycleKey>(
     updateDisplay();
   };
 
-  const { container, updateDisplay } = createGenericControlRow(
-    labelText,
+  const { container, updateDisplay } = createCycleRow(
+    configGetDesc(configKey),
     displayValueGetter,
     () => cycle('prev'),
-    () => cycle('next'),
     () => cycle('next'),
     () => ({
       index: Math.max(0, modesArray.indexOf(configRead(configKey))),
@@ -293,13 +285,5 @@ function createCycleControl<K extends CycleKey>(
   return container;
 }
 
-/** A cycle control that lines up with the checkbox rows around it (both start their label at the row's left edge, so no placeholder is needed). */
-export function createAlignedCycleControl<K extends CycleKey>(
-  configKey: K,
-  displayMap: Record<ConfigValues[K], string>
-): HTMLDivElement {
-  return createCycleControl(configKey, configGetDesc(configKey), displayMap);
-}
-
 export const createVideoCodecControl = () =>
-  createAlignedCycleControl('forceVideoCodec', videoCodecModes);
+  createCycleControl('forceVideoCodec', videoCodecModes);

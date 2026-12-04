@@ -34,6 +34,11 @@ function start(): void {
     observer = new MutationObserver(runAll);
     observer.observe(root, { childList: true });
   }
+  // A bundle that starts after load (native-main) has no load event to wait for.
+  if (document.readyState === 'complete') {
+    setTimeout(stop, GRACE_AFTER_LOAD_MS);
+    return;
+  }
   document.addEventListener('DOMContentLoaded', runAll);
   window.addEventListener('load', () => {
     runAll();

@@ -126,17 +126,18 @@ export class ResolveCommandRegistry {
           )
         );
       }
-      return this.getHookTarget(failed)
-        .then((key) => {
-          try {
-            registry = new ResolveCommandRegistry(key);
-            return registry;
-          } catch {
-            failed.add(key);
-            return attempt();
-          }
-        })
-        .catch(() => attempt());
+      return this.getHookTarget(failed).then((key) => {
+        try {
+          registry = new ResolveCommandRegistry(key);
+          return registry;
+        } catch {
+          // This key is not the hook target after all: look for another.
+          failed.add(key);
+          return attempt();
+        }
+      });
+      // A poll that found nothing in its whole window is final: polling again
+      // would only keep a timer running for minutes.
     };
 
     return attempt();

@@ -16,19 +16,16 @@
 
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import appinfo from '../../assets/appinfo.json' with { type: 'json' };
 import { resolveAppResolution } from '../build/app-resolution.ts';
 import { resolveUaMode } from '../build/app-ua.ts';
-import { getVersion } from '../build/version.ts';
-import { deviceArg, hasFlag, optionValue } from './args.ts';
+import { builtWebIpk } from '../build/version.ts';
+import { aresEntry, deviceFlags, readDeviceIdentity } from '../lib/ares.ts';
+import { deviceArg, hasFlag, optionValue } from '../lib/args.ts';
+import { APP_DIR } from '../lib/paths.ts';
 
-const APP_DIR = fileURLToPath(new URL('../..', import.meta.url));
-
-const WEBPACK = 'node_modules/webpack/bin/webpack.js';
-const PACKAGE = 'tools/build/package.ts';
-/** ares entrypoints; node runs the .js directly, which avoids the .cmd shims. */
-const ares = (tool: string) => `node_modules/@webos-tools/cli/bin/${tool}.js`;
+const WEBPACK = join(APP_DIR, 'node_modules/webpack/bin/webpack.js');
+const PACKAGE = join(APP_DIR, 'tools/build/package.ts');
 
 interface Options {
   resolution: string;
@@ -54,10 +51,10 @@ function parse(): Options {
   }
 }
 
-/** Run a script with the app directory as cwd. */
+/** Run a script (absolute path) under node, with the app directory as cwd. */
 function run(step: string, script: string, args: readonly string[]): void {
   console.log(`\n[deploy] ${step}`);
-  const result = spawnSync(process.execPath, [join(APP_DIR, script), ...args], {
+  const result = spawnSync(process.execPath, [script, ...args], {
     cwd: APP_DIR,
     stdio: 'inherit'
   });
@@ -72,36 +69,29 @@ function run(step: string, script: string, args: readonly string[]): void {
   }
 }
 
-const deviceFlags = (device: string | undefined): string[] =>
-  device === undefined ? [] : ['-d', device];
-
 /**
- * The TV's model and firmware (`ares-device -i`). A sideloaded app's UA
+ * The TV's model and firmware as webpack `--env` flags. A sideloaded app's UA
  * variables come back generic ("webOS.TV", firmware 00.00.01), so the Cobalt UA
- * gets the real values baked in at build time.
+ * gets the real values baked in at build time (allowlisted by
+ * tools/lib/ares.ts: they go into the UA header webOS sends).
  */
-function readDeviceIdentity(device: string | undefined): string[] {
-  const result = spawnSync(
-    process.execPath,
-    [join(APP_DIR, ares('ares-device')), '-i', ...deviceFlags(device)],
-    { cwd: APP_DIR, encoding: 'utf8' }
-  );
-  const out = `${result.stdout ?? ''}${result.stderr ?? ''}`;
-  const field = (name: string) =>
-    new RegExp('^' + name + String.raw`\s*:\s*(\S+)`, 'm').exec(out)?.[1];
-  const model = field('modelName');
-  const firmware = field('firmwareVersion');
-  if (!model || !firmware) {
+function identityEnv(device: string | undefined): string[] {
+  const { identity, output } = readDeviceIdentity(device);
+  if (!identity.modelFull || !identity.firmware) {
     console.warn(
-      `[deploy] device info unavailable; the UA keeps its variables\n${out.trim()}`
+      `[deploy] device info unavailable or malformed; the UA keeps its variables\n${output.trim()}`
     );
     return [];
   }
-  return ['--env', `model=${model}`, '--env', `firmware=${firmware}`];
+  return [
+    '--env',
+    `model=${identity.modelFull}`,
+    '--env',
+    `firmware=${identity.firmware}`
+  ];
 }
 
 const { resolution, ua, device, dryRun } = parse();
-const ipk = join(APP_DIR, `${appinfo.id}_${getVersion()}_all.ipk`);
 
 run('build', WEBPACK, [
   '--mode=production',
@@ -109,9 +99,10 @@ run('build', WEBPACK, [
   `resolution=${resolution}`,
   '--env',
   `ua=${ua}`,
-  ...(ua === 'cobalt' ? readDeviceIdentity(device) : [])
+  ...(ua === 'cobalt' ? identityEnv(device) : [])
 ]);
 run('package', PACKAGE, []);
+const ipk = builtWebIpk().file;
 
 if (dryRun) {
   console.log('\n[deploy] dry run; would run:');
@@ -122,5 +113,5 @@ if (dryRun) {
   process.exit(0);
 }
 
-run('install', ares('ares-install'), [...deviceFlags(device), ipk]);
-run('launch', ares('ares-launch'), [...deviceFlags(device), appinfo.id]);
+run('install', aresEntry('ares-install'), [...deviceFlags(device), ipk]);
+run('launch', aresEntry('ares-launch'), [...deviceFlags(device), appinfo.id]);

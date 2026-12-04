@@ -2,11 +2,10 @@
  * webOS starts the screensaver when a video does not fill the screen; also asks the TV's power service not to start it while a video plays (best effort; see registerScreenSaverRequest).
  */
 
+import { sendKey, REMOTE_KEYS } from '../core/keys';
 import {
   waitForChildAdd,
-  sendKey,
   SELECTORS,
-  REMOTE_KEYS,
   isWatchPage,
   isShortsPage,
   getVideo

@@ -10,8 +10,6 @@ import {
   addTVSpecsChangeListener,
   resolvePanelCareMode
 } from '../platform/tv-specs';
-import { setNotificationPanelCare } from './notifications';
-import { panelState } from './panel-state';
 
 function initGlobalToggles(): void {
   // Toggles live on <html> because YouTube rewrites body.className on tab
@@ -30,23 +28,16 @@ function initGlobalToggles(): void {
 }
 
 /**
- * The care mode to apply, with 'auto' already resolved; everything downstream
- * reads this rather than configRead('panelCareMode'), so the surfaces cannot disagree.
+ * The care mode, with 'auto' resolved, as one class on <html>
+ * (`ytx-care-oled` / `ytx-care-qned`); every surface's care rules key off it
+ * (ui.css, time-remaining.css), so the panel, toasts, badge and dialogs cannot
+ * disagree, and an element created later needs nothing of its own.
  */
-let resolvedPanelCareMode = resolvePanelCareMode(configRead('panelCareMode'));
-
-export function applyPanelCareMode(mode: PanelCareMode): void {
-  resolvedPanelCareMode = resolvePanelCareMode(mode);
-  const isOled = resolvedPanelCareMode === 'oled';
-  const isQned = resolvedPanelCareMode === 'qned';
-
-  if (panelState.panel) {
-    panelState.panel.classList.toggle('oled-care', isOled);
-    panelState.panel.classList.toggle('qned-care', isQned);
-  }
-  setNotificationPanelCare(resolvedPanelCareMode);
-
-  document.documentElement.classList.toggle('oled-theme-active', isOled);
+function applyPanelCareMode(mode: PanelCareMode): void {
+  const resolved = resolvePanelCareMode(mode);
+  const root = document.documentElement.classList;
+  root.toggle('ytx-care-oled', resolved === 'oled');
+  root.toggle('ytx-care-qned', resolved === 'qned');
 }
 
 /** Applies the toggles and the care mode now, and keeps them in sync. */

@@ -1,5 +1,6 @@
+import { getVideo } from '../../core/utils';
 import sha256 from 'tiny-sha256';
-import { categoryInfo, SEGMENT_CATEGORIES } from './categories';
+import { capitalize, categoryInfo, SEGMENT_CATEGORIES } from './categories';
 import {
   configAddChangeListener,
   configRead,
@@ -10,7 +11,8 @@ import {
   type ConfigChangeListener,
   type ConfigKey
 } from '../../config/config';
-import { setSponsorBlockPanelSync, showNotification } from '../../ui/ui';
+import { showNotification } from '../../ui/notifications';
+import { setSponsorBlockPanelSync } from '../../ui/panel-state';
 import { NOTIFICATIONS, SPONSOR_POPUP } from '../../config/ui-text';
 import sponsorBlockUI from './sponsorblock-ui';
 import SegmentMarkers from './markers';
@@ -57,6 +59,9 @@ const SEGMENT_CATEGORY_KEYS = SEGMENT_CATEGORIES.map((c) => c.configKey);
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+/** Polls (100 ms apart) for the <video> before attaching gives up. */
+const ATTACH_ATTEMPTS = 300;
 
 class SponsorBlockHandler {
   videoID: string;
@@ -279,9 +284,7 @@ class SponsorBlockHandler {
     this.mutedSegment = current;
     video.muted = true;
     const name = current.name;
-    showNotification(
-      NOTIFICATIONS.muted(name.charAt(0).toUpperCase() + name.slice(1))
-    );
+    showNotification(NOTIFICATIONS.muted(capitalize(name)));
   }
 
   leaveMutedSegment(): void {
@@ -317,14 +320,21 @@ class SponsorBlockHandler {
     this.listen('enableMutedSegments', () => this.rebuildMuteSegments());
   }
 
-  attachVideo(): void {
+  attachVideo(attempt = 0): void {
     if (this.attachVideoTimeout) clearTimeout(this.attachVideoTimeout);
     this.attachVideoTimeout = null;
 
-    const video = document.querySelector('video');
+    const video = getVideo();
     this.video = video;
     if (!video) {
-      this.attachVideoTimeout = setTimeout(() => this.attachVideo(), 100);
+      // The player builds its <video> shortly after navigation; give up after
+      // ATTACH_ATTEMPTS polls rather than poll a page that will never have one.
+      if (attempt < ATTACH_ATTEMPTS) {
+        this.attachVideoTimeout = setTimeout(
+          () => this.attachVideo(attempt + 1),
+          100
+        );
+      }
       return;
     }
 
@@ -594,44 +604,41 @@ class SponsorBlockHandler {
   }
 }
 
-// Explicit window property rather than module-scope `let`: on Chromium 38 a
-// second hashchange never saw the first one's value change (cause unknown), so the workaround is kept.
-window.sponsorblock = null;
+/** The session for the current /watch page. */
+let session: SponsorBlockHandler | null = null;
 
 // The options panel suppresses the SponsorBlock popup through the ui.ts seam.
 setSponsorBlockPanelSync(sponsorBlockUI.setSuppressed.bind(sponsorBlockUI));
 
 function uninitializeSponsorblock(): void {
-  if (!window.sponsorblock) {
+  if (!session) {
     return;
   }
   try {
-    window.sponsorblock.destroy();
+    session.destroy();
   } catch {
     // A throwing destroy must not stop the teardown.
   }
-  window.sponsorblock = null;
+  session = null;
 }
 
 function syncForCurrentRoute(): void {
   const newURL = new URL(location.hash.substring(1), location.href);
   // Detach on non-/watch paths so SponsorBlock does not attach to the home page's playback preview video.
-  if (newURL.pathname !== '/watch' && window.sponsorblock) {
+  if (newURL.pathname !== '/watch' && session) {
     uninitializeSponsorblock();
     return;
   }
 
   const videoID = newURL.searchParams.get('v');
-  const needsReload =
-    videoID &&
-    (!window.sponsorblock || window.sponsorblock.videoID !== videoID);
+  const needsReload = videoID && (!session || session.videoID !== videoID);
 
   if (needsReload) {
     uninitializeSponsorblock();
 
     if (configRead('enableSponsorBlock')) {
       const handler = new SponsorBlockHandler(videoID);
-      window.sponsorblock = handler;
+      session = handler;
       void handler.init();
     }
   }

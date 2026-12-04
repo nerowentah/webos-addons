@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { deviceArg, hasFlag, optionValue } from './args.ts';
+import { deviceArg, hasFlag, optionValue, positionals } from './args.ts';
 
 test('optionValue accepts the space and equals forms', () => {
   assert.equal(optionValue(['--ua', 'cobalt'], ['--ua']), 'cobalt');
@@ -49,4 +49,15 @@ test('deviceArg falls back to YTX_DEVICE, then to the ares default', () => {
 test('hasFlag only matches the bare flag', () => {
   assert.equal(hasFlag(['--dry-run'], '--dry-run'), true);
   assert.equal(hasFlag([], '--dry-run'), false);
+});
+
+test('positionals drop flags and the values of value flags', () => {
+  assert.deepEqual(
+    positionals(
+      ['-d', 'tv', 'down,ok', '--device=x', 'shot.png'],
+      ['-d', '--device']
+    ),
+    ['down,ok', 'shot.png']
+  );
+  assert.deepEqual(positionals(['eval', '1+1'], ['-d']), ['eval', '1+1']);
 });

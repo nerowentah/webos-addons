@@ -1,7 +1,7 @@
 import { configRead } from '../../config/config';
 import { getPlayerManager, PlayerMode } from '../../youtube/player_api';
 import type { EventMapOf, PlayerManager } from '../../youtube/player_api';
-import { showNotification } from '../../ui/ui';
+import { showNotification } from '../../ui/notifications';
 import { NOTIFICATIONS } from '../../config/ui-text';
 
 // Playback-rate hypothesis, not yet measured on a TV: YouTube may drop the optimal

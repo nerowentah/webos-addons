@@ -1,7 +1,9 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2025", "DOM", "DOM.Iterable"]
+    "lib": ["ES2025", "DOM", "DOM.Iterable"],
+    // TV code: no ambient @types (Node's process/Buffer must not type-check here).
+    "types": []
   },
   "include": ["./src"],
   "references": [{ "path": "./tsconfig.tooling.json" }]

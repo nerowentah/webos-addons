@@ -5,8 +5,10 @@
 // Without the Luna bridge (native Cobalt) the page's own close is all there is.
 
 import { APPMANAGER_URI, lunaCall, type LunaResponse } from './luna';
+import { flushLog, logEvent } from '../core/diag';
 
-// Stock app id, required by the native build too (tools/native/native.ts).
+// Stock app id (assets/appinfo.json; tools/tests/app-close.test.ts keeps them
+// equal), required by the native build too (tools/native/native.ts).
 const APP_ID = 'youtube.leanback.v4';
 
 /** Longest wait for one Luna step before the next one is tried. */
@@ -47,6 +49,8 @@ export function closeAppFully(
 ): void {
   if (closing) return;
   closing = true;
+  logEvent('exit', 'close');
+  flushLog();
 
   let finished = false;
   const finish = (): void => {

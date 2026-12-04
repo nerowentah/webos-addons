@@ -140,3 +140,15 @@ test('close-on-exit routes the page close to the handler; default is force-close
   assert.deepEqual(closes, ['page']);
   assert.deepEqual(asked, ['dialog']);
 });
+
+test('the close chain targets the id appinfo.json declares', async () => {
+  const { readFileSync } = await import('node:fs');
+  const source = readFileSync(
+    new URL('../../src/platform/app-close.ts', import.meta.url),
+    'utf8'
+  );
+  const appinfo = JSON.parse(
+    readFileSync(new URL('../../assets/appinfo.json', import.meta.url), 'utf8')
+  ) as { id: string };
+  assert.ok(source.includes(`const APP_ID = '${appinfo.id}';`), appinfo.id);
+});

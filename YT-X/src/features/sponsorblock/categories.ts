@@ -90,3 +90,13 @@ const byId = new Map<string, CategoryInfo>(
 export function categoryInfo(category: string): CategoryInfo | undefined {
   return byId.get(category);
 }
+
+/** The marker/legend colour of a category; grey for one we do not know. */
+export function categoryColor(category: string): string {
+  return categoryInfo(category)?.color || '#717171';
+}
+
+/** `name` with its first letter capitalised, for a toast or legend label. */
+export function capitalize(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}

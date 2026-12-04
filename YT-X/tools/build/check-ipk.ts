@@ -11,6 +11,9 @@ import { readAr, readTarGz } from '../native/native-ipk.ts';
 const STRAY =
   /(?:^|\/)(?:Thumbs\.db|\.DS_Store|node_modules)(?:\/|$)|\.(?:map|test\.[jt]s)$/;
 
+/** dist/native/ holds the native Cobalt build's scripts; the web app never loads them. */
+export const NATIVE_DIR = /^usr\/palm\/applications\/[^/]+\/native(?:\/|$)/;
+
 /** Problems found in `ipk`; `fileName` is checked against the appinfo id and version. */
 export function checkIpk(ipk: Buffer, fileName: string): string[] {
   const problems: string[] = [];
@@ -40,6 +43,9 @@ export function checkIpk(ipk: Buffer, fileName: string): string[] {
       problems.push(`${e.name}: regular file is executable`);
     }
     if (STRAY.test(e.name)) problems.push(`${e.name}: stray entry`);
+    if (NATIVE_DIR.test(e.name)) {
+      problems.push(`${e.name}: native-only script in the web package`);
+    }
   }
   return problems;
 }

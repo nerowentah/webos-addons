@@ -1,6 +1,6 @@
 import './sponsorblock-ui.css';
 import sponsorBlockIcon from './sponsorblock-icon.png';
-import { categoryInfo } from './categories';
+import { capitalize, categoryColor } from './categories';
 import { SPONSOR_POPUP } from '../../config/ui-text';
 import { formatTime } from '../../core/format';
 
@@ -28,14 +28,11 @@ class SponsorBlockUI {
   suppressed = false;
 
   getSegmentColor(category: string): string {
-    return categoryInfo(category)?.color || '#717171';
+    return categoryColor(category);
   }
 
   getCategoryName(category: string): string {
-    return (
-      categoryNames[category] ||
-      category.charAt(0).toUpperCase() + category.slice(1)
-    );
+    return categoryNames[category] || capitalize(category);
   }
 
   createPopup(): HTMLDivElement {
@@ -141,7 +138,7 @@ class SponsorBlockUI {
       const categoryName = this.getCategoryName(segment.category);
 
       let timeLabel: string;
-      if (segment.category === 'poi_highlight' || segment.category === 'poi') {
+      if (segment.category === 'poi_highlight') {
         timeLabel = startTime;
       } else {
         timeLabel = `${startTime} to ${endTime}`;

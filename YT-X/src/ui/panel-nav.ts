@@ -10,7 +10,9 @@ export interface Positioned {
   };
 }
 
-export type Direction = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
+import type { Direction } from '../core/keys';
+
+export type { Direction };
 
 /** Nearest focusable from `list` in `direction`, measured by geometry; the score is the travel distance plus 2x the perpendicular offset, so moves stay in their column. */
 export function findSpatialNeighbor<T extends Positioned>(

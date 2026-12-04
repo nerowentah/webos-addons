@@ -71,10 +71,10 @@ jobs:
       test-command: |
         set -euo pipefail
         npm test
-        npm run check:text
-        npm run verify
+        # verify = fhd build + test:compat + check:text; package that build before
+        # the hd and Cobalt builds replace dist/.
+        npm run verify && npm run package:dist
         npm run build:hd && npm run test:compat
-        npm run build:fhd && npm run package:dist
         npm run build:fhd:cobalt && npm run test:compat
         npm run lint
         npm run lint:css

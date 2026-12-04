@@ -11,10 +11,9 @@
 // TypeScript's composite-project file-ownership rule.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { appPath } from '../lib/paths.ts';
 
-const ROOT = path.join(import.meta.dirname, '..', '..');
 const failures: string[] = [];
 
 /** The parts of src/config/ui-text.ts this gate reads. */
@@ -65,7 +64,7 @@ function walk(node: unknown, cap: number, where: string): void {
 }
 
 async function main(): Promise<void> {
-  const modulePath = path.join(ROOT, 'src', 'config', 'ui-text.ts');
+  const modulePath = appPath('src', 'config', 'ui-text.ts');
   const mod = (await import(pathToFileURL(modulePath).href)) as UiTextModule;
   const {
     MAX_UI_TEXT,
@@ -100,7 +99,7 @@ async function main(): Promise<void> {
     check(text, MAX_UI_TEXT, 'NOTIFICATIONS template');
   }
 
-  const html = fs.readFileSync(path.join(ROOT, 'src', 'index.html'), 'utf8');
+  const html = fs.readFileSync(appPath('src', 'index.html'), 'utf8');
   const title = /<title>([^<]*)<\/title>/i.exec(html);
   if (title) check(title[1], MAX_UI_TEXT, 'index.html <title>');
 

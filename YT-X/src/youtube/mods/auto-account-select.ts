@@ -6,8 +6,7 @@ const registry = await ResolveCommandRegistry.getInstance();
 
 const hook: ResolveCommandHook = function (resolveCommand, payload, extra) {
   if (!configRead('autoAccountSelect')) {
-    resolveCommand(payload, extra);
-    return;
+    return resolveCommand(payload, extra);
   }
 
   const finalEndpoint = payload?.[
@@ -26,6 +25,7 @@ const hook: ResolveCommandHook = function (resolveCommand, payload, extra) {
     },
     commandMetadata: { webCommandMetadata: { clientAction: true } }
   });
+  return undefined;
 };
 
 registry.setHook('startAccountSelectorCommand', hook);

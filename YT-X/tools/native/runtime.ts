@@ -8,7 +8,6 @@
 // injection points themselves, so a runtime built elsewhere (or a newer one)
 // fails with a clear message instead of producing a package that does nothing.
 
-import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -18,8 +17,9 @@ import {
   writeFileSync
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import pinned from './runtime.lock.json' with { type: 'json' };
+import { sha256 } from '../lib/hash.ts';
+import { appPath } from '../lib/paths.ts';
 import type { TarEntry } from './native-ipk.ts';
 
 export interface RuntimeLock {
@@ -31,12 +31,7 @@ export interface RuntimeLock {
 
 export const RUNTIME_LOCK: RuntimeLock = pinned;
 
-const DEFAULT_CACHE_DIR = fileURLToPath(
-  new URL('../../node_modules/.cache/ytx-runtime', import.meta.url)
-);
-
-const sha256 = (data: Buffer): string =>
-  createHash('sha256').update(data).digest('hex');
+const DEFAULT_CACHE_DIR = appPath('node_modules', '.cache', 'ytx-runtime');
 
 /** Throws unless `data` is exactly the file the lock names. */
 export function verifyRuntime(data: Buffer, lock: RuntimeLock): void {
@@ -62,7 +57,12 @@ export function cachePath(
 
 export type Download = (url: string) => Promise<Buffer>;
 
-async function downloadHttps(url: string): Promise<Buffer> {
+/**
+ * Fetches `url` over https, refusing a body larger than `maxBytes` before it is
+ * buffered: a mirror or redirect serving something else fails fast instead of
+ * filling memory, and verifyRuntime() still checks the exact size and hash.
+ */
+async function downloadHttps(url: string, maxBytes: number): Promise<Buffer> {
   const response = await fetch(url, { redirect: 'follow' });
   if (!response.ok) {
     throw new Error(`runtime download failed: HTTP ${response.status} ${url}`);
@@ -70,7 +70,46 @@ async function downloadHttps(url: string): Promise<Buffer> {
   if (!response.url.startsWith('https://')) {
     throw new Error(`runtime download left https: ${response.url}`);
   }
-  return Buffer.from(await response.arrayBuffer());
+  const declared = Number.parseInt(
+    response.headers.get('content-length') ?? '',
+    10
+  );
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(
+      `runtime download is ${declared} bytes, more than the ${maxBytes} the lock allows`
+    );
+  }
+  if (!response.body) return Buffer.from(await response.arrayBuffer());
+
+  const chunks: Buffer[] = [];
+  let received = 0;
+  for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
+    received += chunk.byteLength;
+    if (received > maxBytes) {
+      throw new Error(
+        `runtime download passed ${maxBytes} bytes, more than the lock allows`
+      );
+    }
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+/**
+ * Logs what an explicit (unpinned) runtime is, so a package built from it is
+ * traceable, and warns when it is not the file the lock names.
+ */
+function describeExplicitRuntime(path: string, lock: RuntimeLock): void {
+  const data = readFileSync(path);
+  const hash = sha256(data);
+  console.log(
+    `native: using runtime ${path} (sha256 ${hash}, ${data.length} bytes)`
+  );
+  if (hash !== lock.sha256 || data.length !== lock.size) {
+    console.warn(
+      `native: warning: this runtime is not the one runtime.lock.json pins (${lock.version}, sha256 ${lock.sha256})`
+    );
+  }
 }
 
 export interface ResolveOptions {
@@ -93,6 +132,7 @@ export async function resolveRuntime(
     if (!existsSync(explicit)) {
       throw new Error(`runtime IPK not found: ${explicit}`);
     }
+    describeExplicitRuntime(explicit, options.lock ?? RUNTIME_LOCK);
     return explicit;
   }
 
@@ -114,7 +154,9 @@ export async function resolveRuntime(
     throw new Error(`runtime lock URL must be https: ${lock.url}`);
   }
   console.log(`native: fetching runtime ${lock.version} from ${lock.url}`);
-  const data = await (options.download ?? downloadHttps)(lock.url);
+  const data = await (
+    options.download ?? ((url) => downloadHttps(url, lock.size))
+  )(lock.url);
   verifyRuntime(data, lock);
 
   // Written beside the target and renamed, so an interrupted run leaves no half file under the final name.
@@ -144,21 +186,28 @@ const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
 
 /**
  * Checks that a runtime package has what YT-X injects into, and throws one
- * error listing everything that is missing. The device-string anchors are not
- * checked here: patchDeviceStrings() already demands exactly one match each.
+ * error listing everything that is missing; returns the runtime's own version
+ * (appinfo.json). The device-string anchors are not checked here:
+ * patchDeviceStrings() already demands exactly one match each.
  */
 export function checkRuntimeContract(
   entries: readonly TarEntry[],
   appId: string
-): void {
+): { version: string | undefined } {
   const root = `usr/palm/applications/${appId}`;
   const find = (path: string): TarEntry | undefined =>
     entries.find((entry) => entry.name === `${root}/${path}`);
   const problems: string[] = [];
 
   const info = find('appinfo.json');
+  let version: string | undefined;
   if (info) {
-    let parsed: { id?: string; type?: string; main?: string } = {};
+    let parsed: {
+      id?: string;
+      type?: string;
+      main?: string;
+      version?: string;
+    } = {};
     try {
       parsed = JSON.parse(info.data.toString('utf8')) as typeof parsed;
     } catch {
@@ -169,6 +218,7 @@ export function checkRuntimeContract(
       problems.push('appinfo.json type is not native');
     if (parsed.main !== 'cobalt')
       problems.push('appinfo.json main is not cobalt');
+    version = typeof parsed.version === 'string' ? parsed.version : undefined;
   } else {
     problems.push(`no ${root}/appinfo.json`);
   }
@@ -197,6 +247,7 @@ export function checkRuntimeContract(
       `the runtime IPK does not match what YT-X injects into:\n  - ${problems.join('\n  - ')}`
     );
   }
+  return { version };
 }
 
 /**

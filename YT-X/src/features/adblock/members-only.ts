@@ -6,6 +6,10 @@ import {
   isContainer,
   isRecord,
   readText,
+  hasAnyKey,
+  LIST_CONTAINER_KEYS,
+  SKIP_KEYS,
+  someNode,
   type JsonObject
 } from '../../youtube/json';
 
@@ -19,31 +23,17 @@ import {
 const MAX_MARKER_DEPTH = 16;
 const MAX_SCRUB_DEPTH = 16;
 
-/** Never descended: playerResponse matches the marker but holds no tile, and both keys are pure traversal cost. */
-const SKIP_KEYS = new Set(['playerResponse', 'responseContext']);
-
 /** Fallback heading match, narrow on purpose: looser matching false-positives on fundraiser/commerce posts. */
 const SECTION_TITLE_RE = /\bmembers?[-\s]?only\b/i;
 const SECTION_SUBTITLE_RE = /videos available to members/i;
 
 /** Renderers that own a heading: an emptied one must go too, or a bare title row is left behind. */
-const SHELF_KEYS = new Set([
-  'shelfRenderer',
-  'itemSectionRenderer',
-  'gridRenderer',
-  'horizontalListRenderer'
-]);
+const SHELF_KEYS = LIST_CONTAINER_KEYS;
 
 /** Racks removed whole on any members-only video; gridRenderer is absent on purpose, since a grid can be a channel's whole catalogue. */
 const RACK_KEYS = new Set(['shelfRenderer', 'horizontalListRenderer']);
 
-function isRack(item: unknown): boolean {
-  if (!isRecord(item)) return false;
-  for (const key of Object.keys(item)) {
-    if (RACK_KEYS.has(key)) return true;
-  }
-  return false;
-}
+const isRack = (item: unknown): boolean => hasAnyKey(item, RACK_KEYS);
 
 const TILE_KEY_RE = /(?:Renderer|ViewModel)$/;
 
@@ -69,26 +59,7 @@ if (claimHook('members-only-parse')) {
 }
 
 function hasMembersOnlyMarker(node: unknown, depth: number): boolean {
-  if (!isContainer(node)) return false;
-  if (depth > MAX_MARKER_DEPTH) return false;
-
-  if (isArray(node)) {
-    for (const item of node) {
-      if (hasMembersOnlyMarker(item, depth + 1)) return true;
-    }
-    return false;
-  }
-
-  if (hasMarkerValue(node as JsonObject)) return true;
-
-  for (const key in node) {
-    if (SKIP_KEYS.has(key)) continue;
-    if (hasMembersOnlyMarker((node as JsonObject)[key], depth + 1)) {
-      return true;
-    }
-  }
-
-  return false;
+  return someNode(node, hasMarkerValue, MAX_MARKER_DEPTH, depth);
 }
 
 function hasMarkerValue(node: JsonObject): boolean {
@@ -162,11 +133,7 @@ function scrubMembersOnly(node: unknown, depth: number): string[] {
  * keeps a mixed shelf intact; the key match must stay exact, not a suffix test.
  */
 function isListContainer(item: unknown): item is JsonObject {
-  if (!isRecord(item)) return false;
-  for (const key of Object.keys(item)) {
-    if (SHELF_KEYS.has(key)) return true;
-  }
-  return false;
+  return hasAnyKey(item, SHELF_KEYS);
 }
 
 function filterList(list: unknown[], depth: number): string[] {

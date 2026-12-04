@@ -56,10 +56,9 @@ export function createConfigStore<V extends object>(
   }
 
   function load(): Partial<V> | null {
-    const raw = storage.getItem(storageKey);
-    if (raw === null) return null;
-
     try {
+      const raw = storage.getItem(storageKey);
+      if (raw === null) return null;
       const migrated = migrate(JSON.parse(raw));
       if (migrated === null) return null;
 
@@ -101,7 +100,12 @@ export function createConfigStore<V extends object>(
       const oldValue: V[typeof key] = local[key] ?? defaults[key];
 
       local[key] = value;
-      storage.setItem(storageKey, JSON.stringify(local));
+      try {
+        storage.setItem(storageKey, JSON.stringify(local));
+      } catch {
+        // Storage refused it (quota, private mode): the value still holds for
+        // this session and the listeners below still run.
+      }
 
       targetFor(key).dispatchEvent(
         new CustomEvent<ConfigChangeDetail<V, typeof key>>('ytxConfigChange', {

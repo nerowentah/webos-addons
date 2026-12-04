@@ -39,6 +39,8 @@ function liftLayerOver(video: HTMLVideoElement): void {
 
 if (claimHook('native-preview-lift')) {
   setInterval(() => {
+    // Nothing is painted while the app is in the background.
+    if (document.hidden) return;
     const video = getVideo();
     const previewing =
       video !== null && !video.paused && !isWatchPage() && !isShortsPage();
@@ -52,7 +54,9 @@ if (claimHook('native-preview-lift')) {
       if (sameRect(layer.getBoundingClientRect(), box)) lifted.push(layer);
       else layer.style.opacity = '';
     }
-    liftLayerOver(video);
+    // Every layer on the page is measured only until the one over the preview
+    // is found; while it stays aligned, the check above is all a tick costs.
+    if (lifted.length === 0) liftLayerOver(video);
   }, 250);
 }
 

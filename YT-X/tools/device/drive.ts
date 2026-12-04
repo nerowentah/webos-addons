@@ -9,6 +9,7 @@
  */
 import { writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { deviceArg, positionals } from '../lib/args.ts';
 import {
   connect,
   diagnostics,
@@ -79,9 +80,8 @@ export async function click(session: Session, selector: string): Promise<void> {
 if (import.meta.main) {
   runCli(async () => {
     const argv = process.argv.slice(2);
-    const di = argv.indexOf('-d');
-    const device = di >= 0 ? argv.splice(di, 2)[1] : undefined;
-    const [keys, shot] = argv;
+    const device = deviceArg(argv);
+    const [keys, shot] = positionals(argv, ['-d', '--device']);
     if (!keys) {
       throw new HarnessError(
         'usage: drive.ts "down,down,ok" [shot.png] [-d device]'

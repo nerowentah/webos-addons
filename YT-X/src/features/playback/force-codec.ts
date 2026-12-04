@@ -7,7 +7,9 @@ import {
   codecRefusalReason,
   VIDEO_CODECS
 } from '../../platform/webos-caps';
-import { getByPath, isArray, isContainer, isRecord } from '../../youtube/json';
+import { claimHook } from '../../core/hook-once';
+import { registerParseProcessor } from '../../youtube/hooks/json-parse';
+import { getByPath, isArray, isRecord } from '../../youtube/json';
 
 /**
  * Force Video Codec - pins video playback to a chosen codec. All three levers (isTypeSupported, canPlayType, streamingData filtering) only ever *narrow* what the player accepts: a forced codec is never reported as supported when the platform says it is not. Audio entries pass through untouched; a list with no rendition in the wanted codec is left intact; a codec the platform denies at the panel's actual output resolution is refused before any hook installs. Takes effect on reload - the player probes codecs once at startup - so the change handler says so rather than letting the setting look broken.
@@ -146,7 +148,8 @@ function filterStreamingData(streaming: unknown): void {
 }
 
 function installHooks(): void {
-  if (installed) return;
+  // Per page, not per bundle: the wraps below must never stack.
+  if (installed || !claimHook('force-codec')) return;
   installed = true;
 
   // Capability probe. Narrowing only: an allowed codec is still handed to the platform to answer, so this can never claim support that is absent.
@@ -186,31 +189,17 @@ function installHooks(): void {
   }
 
   // The server's offer. Guards ordered cheapest-first: a streamingData response is tens of kilobytes, while the thousands of small blobs YouTube parses constantly are dismissed on length alone, before the result is looked at.
-  const parse = JSON.parse;
-  JSON.parse = function (
-    this: unknown,
-    text: string,
-    reviver?: Parameters<typeof JSON.parse>[1]
-  ) {
+  registerParseProcessor((out, text) => {
     if (mode === 'auto' || typeof text !== 'string' || text.length < 1000) {
-      const plain: unknown = parse.call(this, text, reviver);
-      return plain;
+      return;
     }
-
-    const out: unknown = parse.call(this, text, reviver);
-    if (!isContainer(out)) return out;
-    try {
-      const direct = getByPath(out, ['streamingData']);
-      if (direct) filterStreamingData(direct);
-      else {
-        const nested = getByPath(out, ['playerResponse', 'streamingData']);
-        if (nested) filterStreamingData(nested);
-      }
-    } catch {
-      // Filtering must never break a parse.
+    const direct = getByPath(out, ['streamingData']);
+    if (direct) filterStreamingData(direct);
+    else {
+      const nested = getByPath(out, ['playerResponse', 'streamingData']);
+      if (nested) filterStreamingData(nested);
     }
-    return out;
-  };
+  });
 }
 
 /** The video plane height, or undefined while still unknown. This is the panel's output resolution, not the graphics canvas (a 4K TV runs this app on a 1920x1080 canvas, and gating a codec on the canvas would decide a 4K question from a 1080p number). Undefined means "do not refuse", because the platform probe is the better authority when available. */

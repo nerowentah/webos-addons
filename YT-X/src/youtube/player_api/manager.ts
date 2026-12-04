@@ -35,10 +35,7 @@ export enum PlayerMode {
   NORMAL
 }
 
-class PlayerManager
-  extends CustomEventTarget<EventMap>
-  implements PlayerManager
-{
+class PlayerManager extends CustomEventTarget<EventMap> {
   #player;
   #lastVideoID: VideoID | null = null;
   #lastPlayerState: PlayerStateObject | null = null;
@@ -58,10 +55,7 @@ class PlayerManager
 
   #updatePlayerState() {
     const current = this.#player.getPlayerStateObject();
-    const diff = diffPlayerState(
-      this.#lastPlayerState,
-      this.#player.getPlayerStateObject()
-    );
+    const diff = diffPlayerState(this.#lastPlayerState, current);
     this.#lastPlayerState = current;
 
     // Assume video ID hasn't changed if diff is empty.

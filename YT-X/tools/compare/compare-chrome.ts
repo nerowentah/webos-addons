@@ -19,9 +19,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { appPath } from '../lib/paths.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   connectToPort,
@@ -55,7 +55,7 @@ const DEFAULT_TIMEOUT_S = 90;
 
 // --- Pure comparison logic (unit-tested without Chrome) ---------------------
 
-export const STYLE_FIELDS = [
+const STYLE_FIELDS = [
   'backgroundColor',
   'backgroundImage',
   'backdropFilter',
@@ -363,7 +363,7 @@ function launchChrome(opts: {
 }
 
 /* eslint-disable no-await-in-loop -- polling and ordered key events */
-export async function waitFor(
+async function waitFor(
   what: string,
   timeoutMs: number,
   poll: () => Promise<boolean>,
@@ -458,8 +458,8 @@ function cropClip(rect: {
   return {
     x,
     y,
-    width: Math.min(1920 - x, rect.width + pad * 2),
-    height: Math.min(1080 - y, rect.height + pad * 2),
+    width: Math.min(activeViewport.width - x, rect.width + pad * 2),
+    height: Math.min(activeViewport.height - y, rect.height + pad * 2),
     scale: 1
   };
 }
@@ -708,8 +708,7 @@ async function main(): Promise<void> {
       process.env['LOCALAPPDATA'] ?? join(homedir(), '.cache'),
       'ytx-chrome-tv-profile'
     );
-  const out =
-    values.out ?? fileURLToPath(new URL('../../.ytx-compare', import.meta.url));
+  const out = values.out ?? appPath('.ytx-compare');
   const url = values.login ? LOGIN_URL : values.url;
 
   let child: ChildProcess | undefined;

@@ -1,9 +1,9 @@
 // The on-screen entry point to the options panel, and its pointer-mode
 // visibility.
 
+import { ARROW_DIRECTIONS } from '../core/keys';
 import { configAddChangeListener, configRead } from '../config/config';
 import { PANEL } from '../config/ui-text';
-import { REMOTE_KEYS } from '../core/utils';
 import { reattachOnRebuild } from '../core/reattach';
 
 /** On-screen entry point for the options panel; tabindex = -1 keeps it out of the focus order so it can never steal a tile's hover focus. */
@@ -83,16 +83,10 @@ export function initBadge(onToggle: () => void): void {
   document.addEventListener('cursorStateChange', (evt) => {
     if (evt.detail && evt.detail.visibility === false) hidePointerBadge();
   });
-  const ARROW_KEY_CODE = new Set([
-    REMOTE_KEYS.LEFT.keyCode,
-    REMOTE_KEYS.UP.keyCode,
-    REMOTE_KEYS.RIGHT.keyCode,
-    REMOTE_KEYS.DOWN.keyCode
-  ]);
   window.addEventListener(
     'keydown',
     (evt) => {
-      if (ARROW_KEY_CODE.has(evt.keyCode)) hidePointerBadge();
+      if (ARROW_DIRECTIONS.has(evt.keyCode)) hidePointerBadge();
     },
     true
   );

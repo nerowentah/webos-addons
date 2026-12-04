@@ -41,3 +41,55 @@ export function readText(text: unknown): string {
     })
     .join('');
 }
+
+/** Subtrees no tile filter needs: playerResponse can carry the markers but holds no tile, and both are pure traversal cost. */
+export const SKIP_KEYS: ReadonlySet<string> = new Set([
+  'playerResponse',
+  'responseContext'
+]);
+
+/** Renderers that are a list owning a heading (shelf, section, grid, bare horizontal list), not a leaf tile. */
+export const LIST_CONTAINER_KEYS: ReadonlySet<string> = new Set([
+  'shelfRenderer',
+  'itemSectionRenderer',
+  'gridRenderer',
+  'horizontalListRenderer'
+]);
+
+/** An object with at least one of `keys` as its own key. */
+export function hasAnyKey(
+  item: unknown,
+  keys: ReadonlySet<string>
+): item is JsonObject {
+  if (!isRecord(item)) return false;
+  for (const key of Object.keys(item)) {
+    if (keys.has(key)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether `test` holds for any object in the subtree, `depth` hops in; stops at
+ * `maxDepth` and never descends into SKIP_KEYS.
+ */
+export function someNode(
+  node: unknown,
+  test: (record: JsonObject) => boolean,
+  maxDepth: number,
+  depth = 0
+): boolean {
+  if (!isContainer(node) || depth > maxDepth) return false;
+  if (isArray(node)) {
+    for (const item of node) {
+      if (someNode(item, test, maxDepth, depth + 1)) return true;
+    }
+    return false;
+  }
+  const record = node as JsonObject;
+  if (test(record)) return true;
+  for (const key in record) {
+    if (SKIP_KEYS.has(key)) continue;
+    if (someNode(record[key], test, maxDepth, depth + 1)) return true;
+  }
+  return false;
+}

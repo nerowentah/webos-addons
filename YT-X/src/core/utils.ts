@@ -1,27 +1,4 @@
-import {
-  BASE_LAUNCH_URL,
-  buildLaunchUrl,
-  parseLaunchParams
-} from './launch-url';
 import type { PageUpdateDetail } from './globals';
-
-export { contentTargetOf } from './launch-url';
-export * from './keys';
-
-export function extractLaunchParams() {
-  return parseLaunchParams(window.launchParams);
-}
-
-/** Initial launch: opens the content target, or plain YouTube when there is none. */
-export function handleLaunch(params: unknown): void {
-  window.location.replace(buildLaunchUrl(params) ?? BASE_LAUNCH_URL);
-}
-
-/** Relaunch of the running app: only navigates when the params carry a usable content target, so a bare relaunch does not reload the page. */
-export function handleRelaunch(params: unknown): void {
-  const url = buildLaunchUrl(params);
-  if (url) window.location.replace(url);
-}
 
 /**
  * Wait for a child element to be added for which a predicate is true; with
@@ -106,7 +83,6 @@ export const SELECTORS = {
   PLAYER_OVERLAY: 'ytlr-squeezeback-player-overlay',
   WATCH_PAGE_CLASS: 'WEB_PAGE_TYPE_WATCH',
   SHORTS_PAGE_CLASS: 'WEB_PAGE_TYPE_SHORTS',
-  ACCOUNT_SELECTOR: 'WEB_PAGE_TYPE_ACCOUNT_SELECTOR',
   SEARCH_PAGE_CLASS: 'WEB_PAGE_TYPE_SEARCH'
 } as const;
 
@@ -114,7 +90,6 @@ const PAGE_TYPE_PREFIX = 'WEB_PAGE_TYPE_';
 
 let _isWatchPage = false;
 let _isShortsPage = false;
-let _isAccountSelectorPage = false;
 let _isSearchPage = false;
 
 function updatePageState() {
@@ -124,13 +99,11 @@ function updatePageState() {
   const cl = body.classList;
   const newWatch = cl.contains(SELECTORS.WATCH_PAGE_CLASS);
   const newShorts = cl.contains(SELECTORS.SHORTS_PAGE_CLASS);
-  const newAccountSelector = cl.contains(SELECTORS.ACCOUNT_SELECTOR);
   const newSearch = cl.contains(SELECTORS.SEARCH_PAGE_CLASS);
 
   if (
     newWatch === _isWatchPage &&
     newShorts === _isShortsPage &&
-    newAccountSelector === _isAccountSelectorPage &&
     newSearch === _isSearchPage
   ) {
     return;
@@ -138,7 +111,6 @@ function updatePageState() {
 
   _isWatchPage = newWatch;
   _isShortsPage = newShorts;
-  _isAccountSelectorPage = newAccountSelector;
   _isSearchPage = newSearch;
 
   window.dispatchEvent(
@@ -146,21 +118,16 @@ function updatePageState() {
       detail: {
         isWatch: _isWatchPage,
         isShorts: _isShortsPage,
-        isAccountSelector: _isAccountSelectorPage,
         isSearch: _isSearchPage
       }
     })
   );
 }
 
-let stopPageState: (() => void) | null = null;
-
 /**
- * Starts tracking the WEB_PAGE_TYPE_* class on <body>, dispatching `ytx-page-update` on change. Idempotent; works before <body> exists and follows a replaced <body>. Returns the teardown (also `teardownPageState`).
+ * Starts tracking the WEB_PAGE_TYPE_* class on <body>, dispatching `ytx-page-update` on change. Runs once per bundle at load; works before <body> exists and follows a replaced <body>.
  */
-function initPageState(): () => void {
-  if (stopPageState) return stopPageState;
-
+function initPageState(): void {
   const bodyObserver = new MutationObserver((mutations) => {
     for (const m of mutations) {
       // Cheap pre-filter: body classes flip constantly for focus/animation state, so only a WEB_PAGE_TYPE_ change matters.
@@ -202,17 +169,6 @@ function initPageState(): () => void {
   const rootObserver = new MutationObserver(bindBody);
   rootObserver.observe(document.documentElement, { childList: true });
   bindBody();
-
-  stopPageState = () => {
-    rootObserver.disconnect();
-    bodyObserver.disconnect();
-    stopPageState = null;
-    _isWatchPage = false;
-    _isShortsPage = false;
-    _isAccountSelectorPage = false;
-    _isSearchPage = false;
-  };
-  return stopPageState;
 }
 
 if (typeof document !== 'undefined') initPageState();

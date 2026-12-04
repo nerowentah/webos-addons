@@ -24,6 +24,43 @@ export interface TarEntry {
 
 const AR_MAGIC = '!<arch>\n';
 const BLOCK = 512;
+/** Upper bound for an unpacked tarball; the Cobalt runtime is ~40 MB unpacked. */
+const MAX_TAR_BYTES = 512 * 1024 * 1024;
+
+/**
+ * Archive timestamps: SOURCE_DATE_EPOCH when set, else 0, so the same inputs
+ * always produce the same bytes.
+ */
+function archiveTime(): number {
+  const epoch = Number.parseInt(process.env['SOURCE_DATE_EPOCH'] ?? '', 10);
+  return Number.isFinite(epoch) && epoch >= 0 ? epoch : 0;
+}
+
+/** Rejects absolute paths and `..` segments: the entries are installed on the TV as named. */
+function checkEntryName(name: string): void {
+  if (name.startsWith('/') || name.split('/').includes('..')) {
+    throw new Error(`unsafe path in archive: ${name}`);
+  }
+}
+
+/** The `path` record of a pax extended header, if it has one. */
+function paxPath(body: Buffer): string | undefined {
+  const raw = body.toString('utf8');
+  let pos = 0;
+  while (pos < raw.length) {
+    const space = raw.indexOf(' ', pos);
+    if (space === -1) break;
+    const length = Number.parseInt(raw.slice(pos, space), 10);
+    if (!Number.isFinite(length) || length <= 0) break;
+    const record = raw.slice(space + 1, pos + length - 1);
+    const eq = record.indexOf('=');
+    if (eq !== -1 && record.slice(0, eq) === 'path') {
+      return record.slice(eq + 1);
+    }
+    pos += length;
+  }
+  return undefined;
+}
 
 const text = (buf: Buffer, start: number, length: number): string => {
   const raw = buf.subarray(start, start + length);
@@ -55,8 +92,13 @@ export function readAr(archive: Buffer): ArMember[] {
         .trim(),
       10
     );
-    if (Number.isNaN(size)) throw new Error(`bad ar header at ${pos}`);
+    if (Number.isNaN(size) || size < 0) {
+      throw new Error(`bad ar header at ${pos}`);
+    }
     const start = pos + 60;
+    if (start + size > archive.length) {
+      throw new Error(`ar member ${name} runs past the end of the archive`);
+    }
     members.push({ name, data: archive.subarray(start, start + size) });
     pos = start + size + (size & 1);
   }
@@ -65,7 +107,7 @@ export function readAr(archive: Buffer): ArMember[] {
 
 export function writeAr(members: readonly ArMember[]): Buffer {
   const parts: Buffer[] = [Buffer.from(AR_MAGIC, 'latin1')];
-  const now = Math.floor(Date.now() / 1000);
+  const now = archiveTime();
   for (const { name, data } of members) {
     if (name.length > 15) throw new Error(`ar member name too long: ${name}`);
     const header =
@@ -83,7 +125,7 @@ export function writeAr(members: readonly ArMember[]): Buffer {
 }
 
 export function readTarGz(archive: Buffer): TarEntry[] {
-  const tar = gunzipSync(archive);
+  const tar = gunzipSync(archive, { maxOutputLength: MAX_TAR_BYTES });
   const entries: TarEntry[] = [];
   let longName: string | undefined;
   let pos = 0;
@@ -96,17 +138,29 @@ export function readTarGz(archive: Buffer): TarEntry[] {
     const body = tar.subarray(pos + BLOCK, pos + BLOCK + size);
     pos += BLOCK + Math.ceil(size / BLOCK) * BLOCK;
 
+    if (pos > tar.length) throw new Error('tar entry runs past the end');
+
+    // GNU long names and pax `path` records name the entry that follows; the
+    // rewrite stores long paths in the ustar prefix instead. Other pax records
+    // (times, ownership names) carry nothing the package needs.
     if (type === 'L') {
       longName = text(body, 0, body.length);
       continue;
     }
+    if (type === 'x') {
+      longName = paxPath(body) ?? longName;
+      continue;
+    }
+    if (type === 'g') continue;
 
     const prefix = text(header, 345, 155);
     const base = longName ?? text(header, 0, 100);
     longName = undefined;
     const joined = prefix === '' ? base : `${prefix}/${base}`;
+    const name = joined.replace(/^\.\//, '').replace(/\/$/, '');
+    checkEntryName(name);
     entries.push({
-      name: joined.replace(/^\.\//, '').replace(/\/$/, ''),
+      name,
       mode: octal(header, 100, 8),
       uid: octal(header, 108, 8),
       gid: octal(header, 116, 8),
@@ -147,6 +201,7 @@ function splitPath(path: string): { name: string; prefix: string } {
 export function writeTarGz(entries: readonly TarEntry[]): Buffer {
   const parts: Buffer[] = [];
   for (const entry of entries) {
+    checkEntryName(entry.name);
     const isDir = entry.type === '5';
     const stored = isDir ? `${entry.name}/` : entry.name;
     const { name, prefix } = splitPath(stored);

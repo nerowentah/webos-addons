@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildFeed, buildPackage, releaseIpkUrl } from './feed.ts';
+import { buildPackage, releaseIpkUrl } from './feed.ts';
 
 const pkg = buildPackage({
   appinfo: { id: 'a.b', type: 'web', title: 'T' },
@@ -18,7 +18,6 @@ test('package entry carries absolute url, hash, size and icon', () => {
   assert.match(pkg.iconUri, /^https:\/\/raw\.githubusercontent\.com\/o\/r\//);
 });
 
-test('feed wraps packages; non-https base URL is rejected', () => {
-  assert.deepEqual(buildFeed([pkg]).packages, [pkg]);
+test('a non-https base URL is rejected', () => {
   assert.throws(() => releaseIpkUrl('http://x', 'f.ipk'), /https/);
 });

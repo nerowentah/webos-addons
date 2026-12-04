@@ -1,0 +1,75 @@
+// Tests for the deploy decision and shell quoting (tools/native/native-plan.ts).
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+
+import {
+  chooseDeployAction,
+  isCobaltBuildAppInfo,
+  shq
+} from './native-plan.ts';
+import { COBALT_UA } from '../build/app-ua.ts';
+
+const ready = { native: true, lifecyclePatched: true, stringsPatched: true };
+
+test('deploy updates a native app that needs nothing reinstalled', () => {
+  assert.equal(chooseDeployAction(ready, true).action, 'update');
+});
+
+test('deploy sets up when the app, the lifecycle or the strings are missing', () => {
+  assert.equal(
+    chooseDeployAction({ ...ready, native: false }, true).action,
+    'setup'
+  );
+  assert.equal(
+    chooseDeployAction({ ...ready, lifecyclePatched: false }, true).action,
+    'setup'
+  );
+  assert.equal(
+    chooseDeployAction({ ...ready, stringsPatched: false }, true).action,
+    'setup'
+  );
+});
+
+test('--no-device-strings does not reinstall (and sign out) on every deploy', () => {
+  const decision = chooseDeployAction(
+    { ...ready, stringsPatched: false },
+    false
+  );
+  assert.equal(decision.action, 'update');
+  // The lifecycle still forces a setup: only a reinstall applies appinfo.
+  assert.equal(
+    chooseDeployAction({ ...ready, lifecyclePatched: false }, false).action,
+    'setup'
+  );
+});
+
+test('shq makes one literal shell word', () => {
+  assert.equal(shq('/media/a b'), "'/media/a b'");
+  assert.equal(shq("it's"), "'it'\\''s'");
+  const sh = spawnSync(
+    'sh',
+    ['-c', `printf %s ${shq('a\'b; echo $HOME "x"')}`],
+    {
+      encoding: 'utf8'
+    }
+  );
+  if (sh.error === undefined && sh.status === 0) {
+    assert.equal(sh.stdout, 'a\'b; echo $HOME "x"');
+  }
+});
+
+test('isCobaltBuildAppInfo tells the Cobalt-UA build from the webOS one', () => {
+  const info = (userAgent: string) =>
+    JSON.stringify({ vendorExtension: { userAgent } });
+  assert.equal(isCobaltBuildAppInfo(info(COBALT_UA)), true);
+  assert.equal(
+    isCobaltBuildAppInfo(
+      info('$browserName$/$browserVersion$ ($platformName$)')
+    ),
+    false
+  );
+  assert.equal(isCobaltBuildAppInfo('{'), false);
+  assert.equal(isCobaltBuildAppInfo('{}'), false);
+});

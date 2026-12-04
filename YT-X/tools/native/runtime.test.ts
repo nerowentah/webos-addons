@@ -228,3 +228,24 @@ test('nativeAppInfo is idempotent', () => {
   const once = nativeAppInfo(JSON.stringify({ id: APP_ID }));
   assert.equal(nativeAppInfo(once), once);
 });
+
+test('an explicit runtime is reported with its hash, and flagged when unpinned', () =>
+  withCache(async (dir) => {
+    const file = join(dir, 'other.ipk');
+    writeFileSync(file, body);
+    const logs: string[] = [];
+    const warns: string[] = [];
+    const { log, warn } = console;
+    console.log = (msg: unknown) => logs.push(String(msg));
+    console.warn = (msg: unknown) => warns.push(String(msg));
+    try {
+      await resolveRuntime(file, { lock: lockFor(body) });
+      assert.match(logs.join('\n'), /sha256 [0-9a-f]{64}/);
+      assert.deepEqual(warns, []);
+      await resolveRuntime(file, { lock: lockFor(Buffer.from('pinned')) });
+      assert.match(warns.join('\n'), /not the one runtime\.lock\.json pins/);
+    } finally {
+      console.log = log;
+      console.warn = warn;
+    }
+  }));

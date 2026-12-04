@@ -6,9 +6,14 @@ import {
   isRecord,
   type JsonObject
 } from '../../youtube/json';
-import type { ResponseType } from './response-type';
-
-const ENABLE_LIVE_PROMOTION = true;
+import { claimHook } from '../../core/hook-once';
+import { isCobaltUa } from '../../platform/is-native';
+import {
+  BROWSE_TABS_SECTIONS,
+  forEachTabSectionList,
+  SECTION_LIST_PATHS,
+  type ResponseType
+} from './response-type';
 
 // Probe budget: HEADs fire from idle callbacks, never from the parse itself.
 const MAX_CONCURRENT_PROBES = 3;
@@ -65,10 +70,7 @@ function rankOf(name: string): number | undefined {
   return rank === -1 ? undefined : rank;
 }
 
-/** The rung that is always present. Nothing is ever emitted below this. */
-const FLOOR_RANK = QUALITY_NAMES.indexOf('hqdefault');
-
-/** Rungs generated for every video ever uploaded. Above this needs proof. */
+/** The rung generated for every video ever uploaded: nothing is emitted below it, and anything above needs proof. */
 const GUARANTEED_RANK = QUALITY_NAMES.indexOf('hqdefault');
 
 /** The best rung emitted or probed for. A single rung, deliberately: maxresdefault and hq720 are both 1280x720 for most uploads, so probing the second rung doubled verification traffic to distinguish identical-size files. A miss falls straight to the guaranteed floor. */
@@ -88,11 +90,9 @@ const THUMB_IN_CSS_RE = /i\.ytimg\.com\/vi(?:_webp)?\/([\w-]+)\//;
 const DOM_SELECTOR =
   'ytlr-thumbnail-details, ytlr-surface-page, thumbnail image';
 
-const enabled = true;
-
 /** videoId -> verified rank. Survives navigation and restarts. */
 const qualityCache = new Map<string, number>();
-/** 'safe' only: session floor from a probe that learned nothing; kept out of the saved cache so the next session asks again. */
+/** Session floor from a probe that learned nothing; kept out of the saved cache so the next session asks again. */
 const unconfirmed = new Set<string>();
 /** Insertion-ordered probe backlog of videoIds. */
 const probeQueue = new Set<string>();
@@ -119,8 +119,6 @@ let probeTimer: Timer | null = null;
 // Monotonic clock: a wall clock set back (the TV syncing time) would otherwise stretch the idle gate.
 let lastParseAt = -Infinity;
 let lastNavAt = -Infinity;
-// Bumped when the verification cache is reset (mode change across rungs): a probe in flight against the old ladder must not write into the new.
-const probeGeneration = 0;
 let urgentLeft = 0;
 let visibleBudget = 0;
 let visibleSample: Set<string> | null = null;
@@ -212,7 +210,7 @@ function scheduleSave(): void {
 
 /** Build a thumbnail URL in the `/vi/` family, the only one whose hqdefault floor is guaranteed. */
 function buildUrl(videoId: string, rank: number): string {
-  const name = QUALITY_NAMES[rank] ?? QUALITY_NAMES[FLOOR_RANK];
+  const name = QUALITY_NAMES[rank] ?? QUALITY_NAMES[GUARANTEED_RANK];
   return 'https://i.ytimg.com/vi/' + videoId + '/' + name + '.jpg';
 }
 
@@ -234,29 +232,23 @@ function upgradeEntry(entry: JsonObject, proven: number | undefined): number {
 
   const verified = qualityCache.get(videoId);
 
-  let ceiling = proven === undefined ? GUARANTEED_RANK : proven;
-  const ceilingBeforeMode =
-    verified !== undefined && verified > ceiling ? verified : ceiling;
-
-  if (verified !== undefined) {
-    // A verified answer outranks the mode: drawing unproven rungs is a policy for the *unknown*, not a licence to re-emit a rung already watched 404. scheduleProbe is gated on `verified === undefined`, so a wrong answer here would never be revisited.
-    ceiling = ceilingBeforeMode;
-  }
+  // What is known to exist: this response's own proof, or a probe's verified answer.
+  const base = proven === undefined ? GUARANTEED_RANK : proven;
+  const ceiling = verified !== undefined && verified > base ? verified : base;
 
   // Wants the best rung that exists; an *unproven* rung is never rendered meanwhile. Not capped by slot width - that would land on hqdefault, matching the ceiling, so no probe would ever run.
   const useful = usefulRank;
   let target = useful > ceiling ? ceiling : useful;
   if (target < currentRank) target = currentRank;
 
-  // A probe is coming and this entry's answer may still change (up in 'safe' once confirmed, down in the unproven-drawing modes on a miss); either way it needs write-back.
-  const unresolved =
-    verified === undefined && (useful > ceiling || target > ceilingBeforeMode);
+  // A probe is coming and this entry's answer may change once it is confirmed, so it needs write-back.
+  const unresolved = verified === undefined && useful > ceiling;
   if (unresolved) scheduleProbe(videoId);
 
   // Above the guarantee we rely on per-family proof (a probe verified the exact URL it fetched); at or below it we rely on hqdefault always existing, which is a `/vi/` guarantee only.
   const next = buildUrl(videoId, target);
   // Tracked even when the URL stays as sent: the probe's answer still has to be written back into this entry.
-  if (unresolved) trackPending(videoId, entry, ceilingBeforeMode);
+  if (unresolved) trackPending(videoId, entry, ceiling);
   if (next === url) return 0;
   entry['url'] = next;
   return 1;
@@ -266,15 +258,9 @@ function upgradeEntry(entry: JsonObject, proven: number | undefined): number {
 function trackPending(videoId: string, entry: JsonObject, floor: number): void {
   let entries = pendingEntries.get(videoId);
   if (!entries) {
-    if (pendingEntries.size >= PENDING_LIMIT) {
-      const oldest = pendingEntries.keys().next();
-      if (!oldest.done) {
-        pendingEntries.delete(oldest.value);
-        provenFloor.delete(oldest.value);
-      }
-    }
     entries = [];
-    pendingEntries.set(videoId, entries);
+    const evicted = capSet(pendingEntries, videoId, entries, PENDING_LIMIT);
+    if (evicted !== null) provenFloor.delete(evicted);
   }
   // What this video is already known to support, so a correction can never walk an entry below it (e.g. a maxres miss must not drag an hq720 rung YouTube itself shipped down to hqdefault).
   const known = provenFloor.get(videoId);
@@ -404,34 +390,14 @@ function upgradeSectionList(contents: unknown): number {
   return changed;
 }
 
-// Paths mirror RESPONSE_TYPE_SIGNATURES in response-type.ts so both engines agree on where a given response keeps its content.
+// The section-list paths come from response-type.ts, so the detector, rows-ahead and this rewriter agree on where a response keeps its content.
 
 const P = {
-  HOME: [
-    'contents',
-    'tvBrowseRenderer',
-    'content',
-    'tvSurfaceContentRenderer',
-    'content',
-    'sectionListRenderer',
-    'contents'
-  ],
-  TABS: [
-    'contents',
-    'tvBrowseRenderer',
-    'content',
-    'tvSecondaryNavRenderer',
-    'sections'
-  ],
-  SEARCH: ['contents', 'sectionListRenderer', 'contents'],
-  CONT_SECTION: ['continuationContents', 'sectionListContinuation', 'contents'],
-  CONT_TVSURFACE: [
-    'continuationContents',
-    'tvSurfaceContentContinuation',
-    'content',
-    'sectionListRenderer',
-    'contents'
-  ],
+  HOME: [...SECTION_LIST_PATHS.HOME, 'contents'],
+  TABS: BROWSE_TABS_SECTIONS,
+  SEARCH: [...SECTION_LIST_PATHS.SEARCH, 'contents'],
+  CONT_SECTION: [...SECTION_LIST_PATHS.CONT_SECTION, 'contents'],
+  CONT_TVSURFACE: [...SECTION_LIST_PATHS.CONT_TVSURFACE, 'contents'],
   CONT_GRID: ['continuationContents', 'gridContinuation', 'items'],
   CONT_HORIZ: ['continuationContents', 'horizontalListContinuation', 'items'],
   PIVOT: [
@@ -491,27 +457,10 @@ function upgradeAutoplay(autoplay: unknown): number {
 }
 
 function upgradeBrowseTabs(sections: unknown): number {
-  if (!isArray(sections)) return 0;
   let changed = 0;
-  for (const section of sections) {
-    const tabs = getByPath(section, ['tvSecondaryNavSectionRenderer', 'tabs']);
-    if (!isArray(tabs)) continue;
-    for (const tab of tabs) {
-      const content = getByPath(tab, ['tabRenderer', 'content']);
-      if (!content) continue;
-      changed += upgradeSectionList(
-        getByPath(content, ['sectionListRenderer', 'contents'])
-      );
-      changed += upgradeSectionList(
-        getByPath(content, [
-          'tvSurfaceContentRenderer',
-          'content',
-          'sectionListRenderer',
-          'contents'
-        ])
-      );
-    }
-  }
+  forEachTabSectionList(sections, (list) => {
+    changed += upgradeSectionList(getByPath(list, ['contents']));
+  });
   return changed;
 }
 
@@ -594,7 +543,7 @@ export function upgradeResponseThumbnails(
   data: unknown,
   responseType: ResponseType | null
 ): number {
-  if (!enabled || !isRecord(data)) return 0;
+  if (!isRecord(data)) return 0;
 
   // Stamped on every parse, including ones that rewrite nothing: an empty continuation is still evidence the surface is moving, and drainProbes() reads this to decide whether the app has gone quiet.
   lastParseAt = now();
@@ -654,13 +603,8 @@ export function upgradeResponseThumbnails(
   return changed;
 }
 
-/** Whether adblock.ts needs to keep its JSON.parse hook installed for us. */
-export function thumbnailHookRequired(): boolean {
-  return enabled;
-}
-
-/** Set by the first connect-src violation: the page's CSP (Cobalt) forbids XHR to the image host, so later probes load the image instead of re-raising a violation each time. */
-let headBlockedByCsp = false;
+/** The page's CSP forbids XHR to the image host: known up front under the Cobalt user agent (YouTube serves it its CSP), otherwise set by the first connect-src violation, so probes load the image instead of raising a violation each time. */
+let headBlockedByCsp = isCobaltUa();
 if (typeof document !== 'undefined') {
   document.addEventListener('securitypolicyviolation', (e) => {
     if (e.violatedDirective.startsWith('connect-src')) headBlockedByCsp = true;
@@ -727,7 +671,6 @@ function imageExists(url: string): Promise<ProbeAnswer> {
 }
 
 function scheduleProbe(videoId: string): void {
-  if (!enabled) return;
   if (qualityCache.has(videoId)) return;
   // One attempt per video per session whatever the outcome: the same tiles stream past on every scroll, and re-queueing them turned a settled surface into a permanent trickle of requests. (Only a verification-cache eviction takes a video out again.)
   if (probeAttempted.has(videoId)) return;
@@ -749,7 +692,7 @@ async function resolveQuality(
   // A HEAD that could not tell: ask the image, never assume.
   if (exists === null) exists = await imageExists(url);
   if (exists === UNKNOWN) return null;
-  return exists ? rank : FLOOR_RANK;
+  return exists ? rank : GUARANTEED_RANK;
 }
 
 function applyCorrection(videoId: string, rank: number): void {
@@ -768,24 +711,14 @@ function settledRank(videoId: string, resolved: number): number {
   return floor !== undefined && floor > resolved ? floor : resolved;
 }
 
-function onProbeDone(
-  videoId: string,
-  rank: number | null,
-  generation: number
-): void {
+function onProbeDone(videoId: string, rank: number | null): void {
   // Correcting a tile changes what is on screen, so the cached sample is stale.
   visibleSample = null;
   activeProbes--;
 
-  // Answered against a ladder that no longer applies (the mode changed while in flight): dropped; the video is probed again when a parse next mentions it.
-  if (generation !== probeGeneration) {
-    drainProbes();
-    return;
-  }
-
   // Nothing learned (null): nothing is saved, so the next session asks again; the video is not re-queued this session (probeAttempted), so a flaky network cannot become a retry loop, and the floor holds meanwhile. A miss is an answer, and saved.
   const unknown = rank === null;
-  const resolved = rank ?? FLOOR_RANK;
+  const resolved = rank ?? GUARANTEED_RANK;
   // A video the cache no longer remembers may be probed again when it comes back; the one-attempt rule is for videos that were never answered.
   const evicted = capSet(qualityCache, videoId, resolved, CACHE_LIMIT);
   if (evicted !== null) {
@@ -804,18 +737,16 @@ function onProbeDone(
   applyCorrection(videoId, settled);
 
   // Also queue a DOM sweep for tiles that were already on screen; the sweep skips elements already on the right URL, so queuing unconditionally cannot lose a promotion.
-  if (ENABLE_LIVE_PROMOTION) {
-    pendingPromotions.set(videoId, settled);
-    if (!promoteTimer)
-      promoteTimer = setTimeout(runPromotionSweep, PROMOTION_DEBOUNCE);
-  }
+  pendingPromotions.set(videoId, settled);
+  if (!promoteTimer)
+    promoteTimer = setTimeout(runPromotionSweep, PROMOTION_DEBOUNCE);
 
   drainProbes();
 }
 
 /** Called from the parse. The first videos this parse queued are the top of the response - what the user is looking at - so a small burst of them goes through immediately; everything else waits for the surface to settle. */
 function deferProbes(): void {
-  if (!enabled || probeQueue.size === 0) {
+  if (probeQueue.size === 0) {
     queuedByParse.length = 0;
     return;
   }
@@ -831,26 +762,33 @@ function deferProbes(): void {
   if (!probeTimer) probeTimer = setTimeout(drainProbes, PROBE_IDLE_DELAY);
 }
 
+/** Calls `visit` for each rendered tile whose background is a video thumbnail; false when the DOM could not be queried. */
+function forEachRenderedThumb(
+  visit: (element: HTMLElement, videoId: string, background: string) => void
+): boolean {
+  let nodes: NodeListOf<HTMLElement>;
+  try {
+    nodes = document.querySelectorAll<HTMLElement>(DOM_SELECTOR);
+  } catch {
+    return false;
+  }
+  for (const element of nodes) {
+    const background = element.style?.backgroundImage;
+    if (!background) continue;
+    const videoId = THUMB_IN_CSS_RE.exec(background)?.[1];
+    if (videoId !== undefined) visit(element, videoId, background);
+  }
+  return true;
+}
+
 /** videoIds the app currently has thumbnails rendered for - a free visibility signal, since the list is virtualised and "has a rendered thumbnail" already means "on or near screen". Deliberately not IntersectionObserver: the virtualised list recycles nodes rapidly, so observing every rendered tile is noisier than reading the already-rendered backgroundImage, which touches no layout. */
 function sampleRenderedIds(): Set<string> | null {
   const at = now();
   if (visibleSample && at - visibleSampleAt < VISIBLE_SAMPLE_TTL)
     return visibleSample;
 
-  let nodes: NodeListOf<HTMLElement>;
-  try {
-    nodes = document.querySelectorAll<HTMLElement>(DOM_SELECTOR);
-  } catch {
-    return null;
-  }
-
   const ids = new Set<string>();
-  for (const node of nodes) {
-    const background = node.style?.backgroundImage;
-    if (!background) continue;
-    const id = THUMB_IN_CSS_RE.exec(background)?.[1];
-    if (id !== undefined) ids.add(id);
-  }
+  if (!forEachRenderedThumb((_node, id) => ids.add(id))) return null;
   // Scrolling new tiles into view is itself a grant of budget; without this, scrolling through already-loaded content (which fetches nothing) would leave on-screen grey boxes waiting behind the idle gate.
   if (visibleSample === null || !sameIds(visibleSample, ids)) {
     visibleBudget = PROBE_VISIBLE_BURST;
@@ -906,24 +844,20 @@ function admitToTier(videoId: string, onScreen: boolean): boolean {
   return now() - lastParseAt >= PROBE_IDLE_DELAY;
 }
 
-function startProbe(
-  videoId: string,
-  onScreen: boolean,
-  generation: number
-): void {
+function startProbe(videoId: string, onScreen: boolean): void {
   probeQueue.delete(videoId);
   latestParse.delete(videoId);
   if (qualityCache.has(videoId)) return;
   activeProbes++;
   resolveQuality(videoId, onScreen).then(
-    (rank) => onProbeDone(videoId, rank, generation),
-    () => onProbeDone(videoId, null, generation)
+    (rank) => onProbeDone(videoId, rank),
+    () => onProbeDone(videoId, null)
   );
 }
 
 function runProbeRound(): void {
   probePump = null;
-  if (!enabled || document.hidden) return;
+  if (document.hidden) return;
 
   // The idle callback can land after a key press that arrived in between.
   const paused = navPauseLeft();
@@ -940,7 +874,6 @@ function runProbeRound(): void {
   // Document order is a decent visibility proxy at first paint and a poor one afterwards: scroll far enough and on-screen tiles sit behind hundreds of earlier entries - minutes of waiting, at three concurrent probes, for a correction the user is looking at right now.
   const rendered =
     probeQueue.size >= VISIBILITY_SORT_MIN_QUEUE ? sampleRenderedIds() : null;
-  const generation = probeGeneration;
   const ids = pickProbeIds(rendered, limit);
   let heldByIdle = false;
   for (const id of ids) {
@@ -949,7 +882,7 @@ function runProbeRound(): void {
       heldByIdle = true;
       continue;
     }
-    startProbe(id, onScreen, generation);
+    startProbe(id, onScreen);
   }
 
   // Whatever the gate held back gets picked up once the surface goes quiet: for the idle gate that is the rest of its delay, not a whole new one.
@@ -966,7 +899,7 @@ function drainProbes(): void {
     clearTimeout(probeTimer);
     probeTimer = null;
   }
-  if (!enabled || probePump || probeQueue.size === 0) return;
+  if (probePump || probeQueue.size === 0) return;
 
   // Mid-navigation: not even the on-screen tier - an <img> probe competes with the row animation for decode time, and its result queues a promotion on top.
   const paused = navPauseLeft();
@@ -990,7 +923,7 @@ function navPauseLeft(): number {
 
 function runPromotionSweep(): void {
   promoteTimer = null;
-  if (!enabled || pendingPromotions.size === 0) return;
+  if (pendingPromotions.size === 0) return;
   if (document.hidden) {
     pendingPromotions.clear();
     return;
@@ -1003,31 +936,21 @@ function runPromotionSweep(): void {
     return;
   }
 
-  let nodes: NodeListOf<HTMLElement>;
-  try {
-    nodes = document.querySelectorAll<HTMLElement>(DOM_SELECTOR);
-  } catch {
-    pendingPromotions.clear();
-    return;
-  }
-
   const applied = new Set<string>();
-  for (const element of nodes) {
-    const background = element.style?.backgroundImage;
-    if (!background) continue;
-
-    const videoId = THUMB_IN_CSS_RE.exec(background)?.[1];
-    if (videoId === undefined) continue;
-
+  const scanned = forEachRenderedThumb((element, videoId, background) => {
     const rank = pendingPromotions.get(videoId);
-    if (rank === undefined) continue;
+    if (rank === undefined) return;
 
     const next = buildUrl(videoId, rank);
-    if (background.indexOf(next) !== -1) continue;
+    if (background.indexOf(next) !== -1) return;
 
     // Layered, not replaced: the current image stays visible underneath until the new one has decoded, so a promotion never flashes an empty tile.
     element.style.backgroundImage = 'url("' + next + '"), ' + background;
     applied.add(videoId);
+  });
+  if (!scanned) {
+    pendingPromotions.clear();
+    return;
   }
 
   // A correction is NOT discarded just because this sweep found no home for it: the list is virtualised, so a probe's tile is often not in the DOM yet. Entries survive a few rounds then expire, bounding the map.
@@ -1061,11 +984,15 @@ function flushCache(): void {
   }
 }
 
-if (enabled) loadCache();
-document.addEventListener('visibilitychange', handleVisibilityChange);
-window.addEventListener('pagehide', flushCache);
-// Unconditional and passive: one property read per key press; registering it only while enabled would need matching teardown for no measurable gain.
-document.addEventListener('keydown', onNavKey, {
-  capture: true,
-  passive: true
-});
+// Once per page: native loads this module in both bundles, and only the early
+// bundle's copy rewrites responses (adblock-parse is claimed there).
+if (typeof document !== 'undefined' && claimHook('thumbnail-quality')) {
+  loadCache();
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('pagehide', flushCache);
+  // Passive: one property read per key press.
+  document.addEventListener('keydown', onNavKey, {
+    capture: true,
+    passive: true
+  });
+}

@@ -2,6 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { gzipSync } from 'node:zlib';
 
 import {
   patchBytes,
@@ -96,4 +97,85 @@ test('patchBytes swaps equal-length runs and demands one match', () => {
   assert.throws(() =>
     patchBytes(bin, Buffer.from('nope'), Buffer.from('yes!'))
   );
+});
+
+/** A raw ustar header block, for archives writeTarGz would never produce. */
+function rawHeader(name: string, type: string, size: number): Buffer {
+  const header = Buffer.alloc(512);
+  header.write(name, 0, 'utf8');
+  header.write('0000644\0', 100, 'latin1');
+  header.write('0000000\0', 108, 'latin1');
+  header.write('0000000\0', 116, 'latin1');
+  header.write(size.toString(8).padStart(11, '0') + '\0', 124, 'latin1');
+  header.write('00000000000\0', 136, 'latin1');
+  header.write('        ', 148, 'latin1');
+  header.write(type, 156, 'latin1');
+  header.write('ustar\0', 257, 'latin1');
+  header.write('00', 263, 'latin1');
+  let sum = 0;
+  for (const byte of header) sum += byte;
+  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 'latin1');
+  return header;
+}
+
+const block = (data: Buffer): Buffer =>
+  Buffer.concat([data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
+
+test('tar entries with absolute or .. paths are refused both ways', () => {
+  for (const name of ['/etc/passwd', 'usr/../../x', '..']) {
+    assert.throws(() => writeTarGz([entry({ name })]), /unsafe path/);
+    const tar = Buffer.concat([rawHeader(name, '0', 0), Buffer.alloc(1024)]);
+    assert.throws(() => readTarGz(gzipSync(tar)), /unsafe path/);
+  }
+});
+
+test('a pax path record names the entry that follows', () => {
+  const long = `usr/${'d'.repeat(120)}/file.js`;
+  const record = ` path=${long}\n`;
+  // The decimal length prefix counts its own digits.
+  let length = record.length + 1;
+  while (String(length).length + record.length !== length) {
+    length = String(length).length + record.length;
+  }
+  const pax = Buffer.from(`${length}${record}`);
+  assert.equal(pax.length, length);
+  const data = Buffer.from('hello');
+  const tar = Buffer.concat([
+    rawHeader('PaxHeaders/file.js', 'x', pax.length),
+    block(pax),
+    rawHeader('short-name.js', '0', data.length),
+    block(data),
+    Buffer.alloc(1024)
+  ]);
+  const read = readTarGz(gzipSync(tar));
+  assert.deepEqual(
+    read.map((e) => e.name),
+    [long]
+  );
+  assert.equal(read[0]?.data.toString(), 'hello');
+});
+
+test('an ar member that runs past the end is refused', () => {
+  const archive = writeAr([{ name: 'data.tar.gz', data: Buffer.alloc(100) }]);
+  assert.throws(
+    () => readAr(archive.subarray(0, archive.length - 10)),
+    /past the end/
+  );
+});
+
+test('writeAr is reproducible and honours SOURCE_DATE_EPOCH', () => {
+  const members = [{ name: 'debian-binary', data: Buffer.from('2.0\n') }];
+  const saved = process.env['SOURCE_DATE_EPOCH'];
+  try {
+    delete process.env['SOURCE_DATE_EPOCH'];
+    const a = writeAr(members);
+    assert.deepEqual(writeAr(members), a);
+    assert.match(a.subarray(8 + 16, 8 + 28).toString('latin1'), /^0\s+$/);
+    process.env['SOURCE_DATE_EPOCH'] = '1700000000';
+    const b = writeAr(members);
+    assert.match(b.subarray(8 + 16, 8 + 28).toString('latin1'), /^1700000000/);
+  } finally {
+    if (saved === undefined) delete process.env['SOURCE_DATE_EPOCH'];
+    else process.env['SOURCE_DATE_EPOCH'] = saved;
+  }
 });
