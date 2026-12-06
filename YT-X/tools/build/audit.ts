@@ -8,10 +8,14 @@ delete process.env['NPM_CONFIG_ALLOW_SCRIPTS'];
 // Accepted advisories (no upstream fix; dev-only). Keyed on GHSA id so an
 // entry keeps working as the affected packages get version bumps. Each has a
 // REVIEW_BY date: once the clock passes it, the gate warns on every run until
-// the entry is re-evaluated or dropped. Currently empty.
-const REVIEW_BY = new Map<string, string>();
+// the entry is re-evaluated or dropped.
+// GHSA-c6wh-w8c3-cv3g: glob <=14.0.5 via @webos-tools/cli -> fstream/temp -> rimraf;
+// dev-only packaging CLI, the ignore/root-with-braces path is never reached.
+const REVIEW_BY = new Map<string, string>([
+  ['GHSA-c6wh-w8c3-cv3g', '2027-01-06']
+]);
 
-const ACCEPTED = new Set<string>();
+const ACCEPTED = new Set<string>(['GHSA-c6wh-w8c3-cv3g']);
 
 /** The slice of `npm audit --json` this gate reads. */
 interface AuditVia {
