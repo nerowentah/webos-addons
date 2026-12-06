@@ -13,9 +13,10 @@
 // assets/appinfo.json and rebuild.
 
 import { configRead } from '../config/config';
-import { FetchRegistry } from '../youtube/hooks';
+import { FetchRegistry } from '../youtube/hooks/fetch';
+import { isNativeBuild } from './is-native';
 import { hasCastCoreConflict } from './tv-specs';
-import { contentTargetOf } from '../core/utils';
+import { contentTargetOf } from '../core/launch-url';
 
 // `dialLaunch`/`pairingCode` mark a DIAL launch, `cc2` a Cast Connect one.
 const CAST_LAUNCH_PARAMS = ['dialLaunch', 'pairingCode', 'cc2'];
@@ -40,7 +41,10 @@ function isCastLaunch(params: unknown): boolean {
   );
 }
 
-if (hasCastCoreConflict()) {
+// The native build sends no /wake_cast_core (a web-app request), and its panel
+// shows the setting as inactive (ui/controls.ts NATIVE_INACTIVE), so a value
+// stored before must not act there either.
+if (!isNativeBuild()) {
   // handleLaunch() folds launch params into the URL; a later cast launch arrives
   // as a webOSRelaunch while the app is already running.
   let castLaunch = hasCastParams(window.location.search);
@@ -57,6 +61,9 @@ if (hasCastCoreConflict()) {
     const { url } = evt.detail;
     if (url.pathname !== '/wake_cast_core') return;
     if (castLaunch || !configRead('blockWebosCast')) return;
+    // Decided per request, not at load: under a Cobalt UA the webOS version
+    // only arrives with deviceInfo (tv-specs.ts), after this module ran.
+    if (!hasCastCoreConflict()) return;
     evt.preventDefault();
   });
 }

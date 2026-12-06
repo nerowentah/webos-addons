@@ -1,6 +1,12 @@
 // The app asks for the next rows once fewer than the threshold remain below the
 // focused one: the response's autoloadThresholdItemsFromEnd (raised by adblock.ts), else the flag, else 3.
-import { getByPath, isArray, isContainer, isRecord } from '../../youtube/json';
+import { getByPath, isArray, isRecord } from '../../youtube/json';
+import {
+  BROWSE_TABS_SECTIONS,
+  forEachTabSectionList,
+  SECTION_LIST_PATHS,
+  type ResponseType
+} from './response-type';
 
 export type RowsAheadType =
   'HOME_BROWSE' | 'BROWSE_TABS' | 'SEARCH' | 'CONTINUATION';
@@ -8,79 +14,39 @@ export type RowsAheadType =
 /** Rows left below the focused one when the app asks for the next ones. */
 const ROWS_AHEAD = 4;
 
-// The section lists per response type, as detectRowsAheadType() detects it.
+// The section lists per response type.
 const SECTION_LISTS: Record<
   Exclude<RowsAheadType, 'BROWSE_TABS'>,
   readonly (readonly string[])[]
 > = {
-  HOME_BROWSE: [
-    [
-      'contents',
-      'tvBrowseRenderer',
-      'content',
-      'tvSurfaceContentRenderer',
-      'content',
-      'sectionListRenderer'
-    ]
-  ],
-  SEARCH: [['contents', 'sectionListRenderer']],
+  HOME_BROWSE: [SECTION_LIST_PATHS.HOME],
+  SEARCH: [SECTION_LIST_PATHS.SEARCH],
   CONTINUATION: [
-    ['continuationContents', 'sectionListContinuation'],
-    [
-      'continuationContents',
-      'tvSurfaceContentContinuation',
-      'content',
-      'sectionListRenderer'
-    ]
+    SECTION_LIST_PATHS.CONT_SECTION,
+    SECTION_LIST_PATHS.CONT_TVSURFACE
   ]
 };
-const BROWSE_TABS_NAV = [
-  'contents',
-  'tvBrowseRenderer',
-  'content',
-  'tvSecondaryNavRenderer'
-];
-
-interface TypeSignature {
-  type: RowsAheadType;
-  path: readonly string[];
-  exclude?: readonly string[];
-}
 
 /**
- * Response types this module acts on; order matters because browse and search
- * overlap on `contents` (browse/tabs first, SEARCH excludes tvBrowseRenderer).
+ * The rows-ahead type for a response detectResponseType() typed as `type`, or
+ * null when this module does not serve it. A response typed by an earlier
+ * signature (NEXT, PLAYER) can still carry a continuation.
  */
-const TYPE_SIGNATURES: readonly TypeSignature[] = [
-  {
-    type: 'HOME_BROWSE',
-    path: [
-      'contents',
-      'tvBrowseRenderer',
-      'content',
-      'tvSurfaceContentRenderer'
-    ]
-  },
-  {
-    type: 'BROWSE_TABS',
-    path: ['contents', 'tvBrowseRenderer', 'content', 'tvSecondaryNavRenderer']
-  },
-  {
-    type: 'SEARCH',
-    path: ['contents', 'sectionListRenderer'],
-    exclude: ['contents', 'tvBrowseRenderer']
-  },
-  { type: 'CONTINUATION', path: ['continuationContents'] }
-];
-
-/** The response type of `data`, or null when it is not one this module serves. */
-export function detectRowsAheadType(data: unknown): RowsAheadType | null {
-  if (!isContainer(data)) return null;
-  for (const sig of TYPE_SIGNATURES) {
-    if (sig.exclude && getByPath(data, sig.exclude) !== undefined) continue;
-    if (getByPath(data, sig.path) !== undefined) return sig.type;
+export function rowsAheadTypeOf(
+  type: ResponseType | null,
+  data: unknown
+): RowsAheadType | null {
+  if (
+    type === 'HOME_BROWSE' ||
+    type === 'BROWSE_TABS' ||
+    type === 'SEARCH' ||
+    type === 'CONTINUATION'
+  ) {
+    return type;
   }
-  return null;
+  return getByPath(data, ['continuationContents']) !== undefined
+    ? 'CONTINUATION'
+    : null;
 }
 
 function raiseList(list: unknown): void {
@@ -96,31 +62,10 @@ function raiseList(list: unknown): void {
   }
 }
 
-/** Each tab of every section of a browse-tabs response, in either content shape. */
-function raiseTabs(sections: unknown): void {
-  if (!isArray(sections)) return;
-  for (const section of sections) {
-    const tabs = getByPath(section, ['tvSecondaryNavSectionRenderer', 'tabs']);
-    if (!isArray(tabs)) continue;
-    for (const tab of tabs) {
-      const content = getByPath(tab, ['tabRenderer', 'content']);
-      if (!content) continue;
-      raiseList(getByPath(content, ['sectionListRenderer']));
-      raiseList(
-        getByPath(content, [
-          'tvSurfaceContentRenderer',
-          'content',
-          'sectionListRenderer'
-        ])
-      );
-    }
-  }
-}
-
 /** Raises the threshold on every section list of a response of `type`. */
 export function raiseRowsAhead(data: unknown, type: RowsAheadType): void {
   if (type === 'BROWSE_TABS') {
-    raiseTabs(getByPath(data, [...BROWSE_TABS_NAV, 'sections']));
+    forEachTabSectionList(getByPath(data, BROWSE_TABS_SECTIONS), raiseList);
     return;
   }
   for (const path of SECTION_LISTS[type]) raiseList(getByPath(data, path));

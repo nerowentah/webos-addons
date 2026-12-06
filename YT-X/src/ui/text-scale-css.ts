@@ -3,6 +3,8 @@
 // rule carries an explicit, already-multiplied font-size. tools/tests/text-scale.test.ts
 // checks every base size here against the stylesheet that defines it.
 
+import { textScaleModes } from '../config/config';
+
 interface ScaledText {
   /** The selector exactly as it is written in the owning stylesheet. */
   selector: string;
@@ -38,12 +40,13 @@ export const SCALED_TEXT: readonly ScaledText[] = [
   { selector: '.ytx-exit-btn', base: 2.6, unit: 'vh' }
 ];
 
-export const TEXT_SCALE_FACTORS: Readonly<Record<string, number>> = {
-  normal: 1,
-  large: 1.25,
-  huge: 1.5,
-  maximum: 2
-};
+/** The factor per mode, read from the panel labels (config.ts textScaleModes: '125%' -> 1.25), so the two cannot drift. */
+const TEXT_SCALE_FACTORS: Readonly<Record<string, number>> = Object.fromEntries(
+  Object.entries(textScaleModes).map(([mode, label]) => [
+    mode,
+    parseFloat(label) / 100
+  ])
+);
 
 /** Rules for `mode`; '' for normal (or an unknown mode), so the page stays untouched. */
 export function textScaleCss(mode: string): string {

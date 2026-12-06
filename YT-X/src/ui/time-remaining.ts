@@ -1,7 +1,7 @@
 import { configAddChangeListener, configRead } from '../config/config';
-import { nonceStyle } from '../core/csp-nonce';
 import { getVideo, isWatchPage } from '../core/utils';
-import { cssString, formatTime } from '../core/format';
+import { cssString, formatTime, makeClockFormatter } from '../core/format';
+import { replaceStyle } from '../styles/insert-style';
 import './time-remaining.css';
 
 // "-41:58 · ends 21:45" under the seek bar, written as a pseudo-element rule (a
@@ -12,22 +12,15 @@ const BAR_SELECTOR =
   'ytlr-progress-bar, ytlr-multi-markers-player-bar-renderer';
 const TICK_MS = 1000;
 
-let styleEl: HTMLStyleElement | null = null;
+const STYLE_ID = 'ytx-time-remaining';
 let css = '';
 let timer: ReturnType<typeof setInterval> | null = null;
-let endFormatter: Intl.DateTimeFormat | null = null;
+let endFormatter: ((date: Date) => string) | null = null;
 
 function write(next: string): void {
-  if (next === css && (!next || (styleEl && styleEl.isConnected))) return;
+  if (next === css && (!next || document.getElementById(STYLE_ID))) return;
   css = next;
-  if (!styleEl || !styleEl.isConnected) {
-    if (!next) return;
-    styleEl = document.createElement('style');
-    styleEl.id = 'ytx-time-remaining';
-    nonceStyle(styleEl);
-    (document.head || document.documentElement).appendChild(styleEl);
-  }
-  styleEl.textContent = next;
+  replaceStyle(STYLE_ID, next);
 }
 
 /** The controls are up: the time label exists and the seek bar is not hidden. */
@@ -41,11 +34,9 @@ function controlsVisible(): boolean {
 }
 
 function formatEnd(ms: number): string {
-  endFormatter ??= new Intl.DateTimeFormat(navigator.language, {
-    hour: 'numeric',
-    minute: 'numeric'
-  });
-  return endFormatter.format(new Date(ms));
+  // Intl may be missing on legacy Cobalt; the formatter falls back to HH:MM.
+  endFormatter ??= makeClockFormatter(navigator.language);
+  return endFormatter(new Date(ms));
 }
 
 /** The rule for the video's current position, or '' when there is nothing to show. */

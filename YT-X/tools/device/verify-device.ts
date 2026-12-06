@@ -12,12 +12,10 @@
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { connect, diagnostics, runCli, HarnessError } from './inspect.ts';
 import { press, click } from './drive.ts';
-import { deviceArg } from './args.ts';
-
-const APP_DIR = fileURLToPath(new URL('../..', import.meta.url));
+import { deviceArg } from '../lib/args.ts';
+import { APP_DIR } from '../lib/paths.ts';
 const argv = process.argv.slice(2);
 
 let device: string | undefined;

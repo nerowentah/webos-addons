@@ -2,8 +2,8 @@
 // package entry per IPK, so the single-app manifest and the repository feed
 // cannot drift apart.
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
+import { sha256 } from '../lib/hash.ts';
 
 export interface IpkMeta {
   sha256: string;
@@ -13,7 +13,7 @@ export interface IpkMeta {
 export function ipkMeta(file: string): IpkMeta {
   const data = fs.readFileSync(file);
   return {
-    sha256: crypto.createHash('sha256').update(data).digest('hex'),
+    sha256: sha256(data),
     size: data.length
   };
 }
@@ -67,10 +67,4 @@ export function releaseIpkUrl(baseUrl: string, ipkFile: string): string {
     throw new Error('base URL must be https');
   }
   return `${baseUrl.replace(/\/+$/, '')}/${ipkFile}`;
-}
-
-export function buildFeed(packages: readonly PackageEntry[]): {
-  packages: readonly PackageEntry[];
-} {
-  return { packages };
 }

@@ -8,7 +8,7 @@ import {
   applyUserAgent,
   COBALT_UA,
   resolveUaMode,
-  type DeviceIdentity,
+  type UaIdentity,
   type UaMode
 } from './tools/build/app-ua.ts';
 import { getVersionInfo } from './tools/build/version.ts';
@@ -19,7 +19,7 @@ function transformAppInfo(
   input: Buffer,
   resolution: string,
   ua: UaMode,
-  device?: DeviceIdentity
+  device?: UaIdentity
 ): string {
   const appInfo = JSON.parse(input.toString()) as Record<string, unknown>;
   appInfo['version'] = version;
@@ -29,9 +29,7 @@ function transformAppInfo(
 }
 
 /** The TV's real model and firmware when deploy passes them (`--env model=... --env firmware=...`). */
-function deviceIdentity(
-  env: Record<string, string>
-): DeviceIdentity | undefined {
+function deviceIdentity(env: Record<string, string>): UaIdentity | undefined {
   const { model, firmware } = env;
   return model && firmware
     ? { modelName: model, firmwareVersion: firmware }

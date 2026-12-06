@@ -3,8 +3,14 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 // config.ts touches window lazily, but read the source to avoid importing UI types at runtime.
-const configSrc = readFileSync('src/config/config.ts', 'utf8');
-const livenessSrc = readFileSync('src/config/liveness.ts', 'utf8');
+const configSrc = readFileSync(
+  new URL('../../src/config/config.ts', import.meta.url),
+  'utf8'
+);
+const livenessSrc = readFileSync(
+  new URL('../../src/config/liveness.ts', import.meta.url),
+  'utf8'
+);
 
 function defaultKeys(): string[] {
   const body = /const defaultConfig = \{([\s\S]*?)\n\};/.exec(configSrc)?.[1];

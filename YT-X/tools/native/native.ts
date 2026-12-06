@@ -3,11 +3,12 @@
 //   node tools/native/native.ts package [--runtime <ipk>] [--out dir]
 //        [--model-full 65QNED86ASA.ATSFLJD]  (sign-in device_model, via the preload)
 //        [--device-strings [--model QNED86] [--firmware 33.31.75] [--year 2025]]
-//   node tools/native/native.ts clean   [--device tv]
+//   node tools/native/native.ts clean   [--device tv]       (-d / YTX_DEVICE too; default "tv")
 //   node tools/native/native.ts setup   [--runtime <ipk>]           (clean, install, launch)
 //   node tools/native/native.ts update  [--runtime <ipk> [--no-device-strings]]
 //        (swap the two scripts in place; with --runtime also the binary)
 //   node tools/native/native.ts deploy  (update when the native app is installed, else setup)
+//   [--reset-host-key]  forget the TV's pinned SSH host key first (after a factory reset)
 //        --model-full defaults to the selected device's `ares-device -i` modelName,
 //        and on a device --model/--firmware default to that modelName (in the
 //        9-character ELF slot) and firmwareVersion. `setup` and `deploy` patch the
@@ -17,7 +18,8 @@
 // The runtime IPK is the prebuilt Cobalt package and is never committed. Without
 // --runtime (or YTX_NATIVE_RUNTIME) `package`, `setup` and `deploy` use the file
 // pinned in runtime.lock.json, downloaded once and verified; see runtime.ts.
-// Run `npm run build:fhd:cobalt` first: the scripts come from dist/.
+// Run `npm run build:fhd:cobalt` first: the scripts come from dist/, and a
+// dist/ built for the webOS UA is refused.
 //
 // Rules this tool encodes (measured on the TV, and RF1705 issue #74):
 // - `cobalt` stays the stock ELF. A shell wrapper loses the Luna (LS2)
@@ -37,21 +39,30 @@
 //   the ssh user, so the package writer sets it.
 // - Device strings are patched in the stock ELF in place (same length, exactly
 //   one match), never through a wrapper.
-// - Native-only code: src/native-early.ts (hooks before the document),
-//   src/native-main.ts (feature modules, one by one), src/native/ (identity),
-//   src/platform/cobalt-polyfills.ts. `window.__ytxNative` marks the build.
+// - Native-only code: src/native-early.ts (hooks before the document, starting
+//   with src/native/preload-probe.ts), src/native-main.ts (the shared module list,
+//   src/modules.ts, with the native slots), src/native/ (identity). Everything
+//   else is shared with the web builds. `window.__ytxNative` marks the build.
+//
+// Identity values (model, SKU, firmware, year) from flags or `ares-device -i`
+// are allowlisted (identity-values.ts) before they reach the ELF or a script.
 //
 // Remote commands need an SSH key: `--key <file>`, YTX_SSH_KEY, or the key the
 // ares device record already points at. ares stores the key's passphrase too, so
-// an encrypted key is decrypted into a temporary copy for the run and deleted
-// after: ssh cannot ask for the passphrase when it has no terminal, and the
-// failure otherwise shows up as a bare exit 255.
+// an encrypted key is decrypted into a private temporary copy for the run: ssh
+// cannot ask for the passphrase when it has no terminal, and the failure
+// otherwise shows up as a bare exit 255. The copy is deleted as soon as the last
+// ssh/scp call is done, and on exit, Ctrl+C or a crash. The passphrase is passed
+// to `ssh-keygen -P`, so it is briefly visible in the local process list.
 //
-// Remote commands also need `HostKeyAlgorithms=+ssh-rsa`: the TV's OpenSSH 6.1
-// offers only ssh-rsa host keys, which OpenSSH 9 disables by default.
+// The TV's host key is pinned on first use in ~/.ssh/ytx_known_hosts, so a
+// different machine answering at the TV's address is refused. Remote commands
+// also need `HostKeyAlgorithms=+ssh-rsa`: the TV's OpenSSH 6.1 offers only
+// ssh-rsa host keys, which OpenSSH 9 disables by default.
 
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -60,16 +71,29 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs';
-import { homedir, tmpdir, devNull } from 'node:os';
-import { join, normalize } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { homedir, tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import appinfo from '../../assets/appinfo.json' with { type: 'json' };
+import { deviceArg, hasFlag, optionValue } from '../lib/args.ts';
+import { appPath } from '../lib/paths.ts';
+import {
+  readDeviceIdentity,
+  runAres,
+  type DeviceIdentity
+} from '../lib/ares.ts';
+import { checkIdentity } from './identity-values.ts';
 import {
   elfModelName,
   patchDeviceStrings,
   untestedRuntimeNote,
   type DeviceStrings
 } from './native-device.ts';
+import {
+  chooseDeployAction,
+  isCobaltBuildAppInfo,
+  shq
+} from './native-plan.ts';
 import { buildMain, buildPreload } from './native-preload.ts';
 import {
   readAr,
@@ -85,7 +109,8 @@ import {
   resolveRuntime
 } from './runtime.ts';
 
-const APP_ID = 'youtube.leanback.v4';
+/** The stock id (assets/appinfo.json): Cobalt's media service only registers under it. */
+const APP_ID = appinfo.id;
 const APP_DIR = `/media/developer/apps/usr/palm/applications/${APP_ID}`;
 const SCRIPT_DIR = `${APP_DIR}/content/web/adblock`;
 const DATA_ROOT = `usr/palm/applications/${APP_ID}`;
@@ -109,31 +134,12 @@ const STALE_PACKAGES = ['com.ytx.native'];
 /** Exit gap between closing the app and launching it again; shorter ones abort Cobalt at start. */
 const RELAUNCH_GAP_MS = 25_000;
 
-const repoPath = (relative: string): string =>
-  fileURLToPath(new URL(`../../${relative}`, import.meta.url));
+/** Where the TV's host key is pinned (trust on first use). */
+const KNOWN_HOSTS = join(homedir(), '.ssh', 'ytx_known_hosts');
 
-function flag(argv: readonly string[], name: string): string | undefined {
-  const i = argv.indexOf(name);
-  if (i === -1) return undefined;
-  const value = argv[i + 1];
-  if (value === undefined || value.startsWith('--')) {
-    throw new Error(`${name} needs a value`);
-  }
-  return value;
-}
-
-function ares(tool: string, args: readonly string[], quiet = false): string {
-  const entry = normalize(
-    repoPath(`node_modules/@webos-tools/cli/bin/${tool}.js`)
-  );
-  const result = spawnSync(process.execPath, [entry, ...args], {
-    encoding: 'utf8'
-  });
-  const out = `${result.stdout}${result.stderr}`;
-  if (!quiet) process.stdout.write(out);
-  if (result.status !== 0) throw new Error(`${tool} failed:\n${out}`);
-  return out;
-}
+/** An ares tool, its output kept off the console unless `loud`. */
+const ares = (tool: string, args: readonly string[], loud = false): string =>
+  runAres(tool, args, { quiet: !loud });
 
 interface Device {
   host: string;
@@ -146,7 +152,7 @@ interface Device {
 }
 
 function resolveDevice(name: string): Device {
-  const raw = ares('ares-setup-device', ['-F', name], true);
+  const raw = ares('ares-setup-device', ['-F', name]);
   const list = JSON.parse(raw.slice(raw.indexOf('['))) as Array<{
     name: string;
     deviceinfo: { ip: string; port: string; user: string };
@@ -155,10 +161,20 @@ function resolveDevice(name: string): Device {
   const found = list[0];
   if (!found) throw new Error(`no ares device named ${name}`);
   const { ip, port, user } = found.deviceinfo;
+  // These become ssh/scp arguments; refuse anything that could read as an option.
+  if (!/^[A-Z0-9.:[\]-]+$/i.test(ip) || ip.startsWith('-')) {
+    throw new Error(`ares device ${name} has an unexpected host: ${ip}`);
+  }
+  if (!/^\d{1,5}$/.test(String(port))) {
+    throw new Error(`ares device ${name} has an unexpected port: ${port}`);
+  }
+  if (!/^[\w.-]+$/.test(user) || user.startsWith('-')) {
+    throw new Error(`ares device ${name} has an unexpected user: ${user}`);
+  }
   return {
     name,
     host: ip,
-    port,
+    port: String(port),
     user,
     privatekey: found.details?.privatekey,
     passphrase: found.details?.passphrase
@@ -166,57 +182,50 @@ function resolveDevice(name: string): Device {
 }
 
 /**
- * Decrypt the ares device key into a temporary copy. ssh has no terminal here,
- * so an encrypted key fails as exit 255 with no message; the passphrase that
- * ares already stores makes the run non-interactive.
+ * Decrypt the ares device key into a private temporary copy. ssh has no
+ * terminal here, so an encrypted key fails as exit 255 with no message; the
+ * passphrase that ares already stores makes the run non-interactive.
  */
 function aresKey(
   device: Device
 ): { key: string; cleanup: () => void } | undefined {
   const { privatekey, passphrase } = device;
   if (!privatekey) return undefined;
+  // ares stores a bare file name under ~/.ssh; anything else is not followed.
+  if (basename(privatekey) !== privatekey || privatekey.startsWith('.')) {
+    console.warn(
+      `native: ignoring the ares key path ${privatekey}; pass --key <file>`
+    );
+    return undefined;
+  }
   const source = join(homedir(), '.ssh', privatekey);
   if (!existsSync(source)) return undefined;
   if (!passphrase) return { key: source, cleanup: () => {} };
 
   const dir = mkdtempSync(join(tmpdir(), 'ytx-key-'));
+  const cleanup = (): void => rmSync(dir, { recursive: true, force: true });
   const key = join(dir, privatekey);
-  copyFileSync(source, key);
+  try {
+    copyFileSync(source, key);
+    chmodSync(key, 0o600);
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
   const result = spawnSync(
     'ssh-keygen',
     ['-p', '-P', passphrase, '-N', '', '-f', key],
     { encoding: 'utf8' }
   );
   if (result.status !== 0) {
-    rmSync(dir, { recursive: true, force: true });
+    cleanup();
     console.warn(
       `native: could not decrypt ${source}; pass --key <unencrypted key>\n` +
         `${result.stderr ?? result.stdout ?? ''}`.trimEnd()
     );
     return undefined;
   }
-  return { key, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
-}
-
-interface DeviceInfo {
-  /** The full SKU, which the sign-in identity sends as device_model. */
-  modelFull: string | undefined;
-  firmware: string | undefined;
-}
-
-/** The selected TV's SKU and firmware (`ares-device -i`); empty when it cannot be read. */
-function readDeviceInfo(deviceName: string): DeviceInfo {
-  try {
-    const out = ares('ares-device', ['-d', deviceName, '-i'], true);
-    const field = (name: string): string | undefined =>
-      new RegExp(`^${name}\\s*:\\s*(\\S+)`, 'm').exec(out)?.[1];
-    return {
-      modelFull: field('modelName'),
-      firmware: field('firmwareVersion')
-    };
-  } catch {
-    return { modelFull: undefined, firmware: undefined };
-  }
+  return { key, cleanup };
 }
 
 /** Whether the installed app is the native package (it carries the injected scripts). */
@@ -224,7 +233,7 @@ function nativeInstalled(device: Device, key: string): boolean {
   const out = remote(
     device,
     key,
-    `if [ -f '${SCRIPT_DIR}/adblockPreload.js' ]; then echo NATIVE; else echo OTHER; fi`
+    `if [ -f ${shq(`${SCRIPT_DIR}/adblockPreload.js`)} ]; then echo NATIVE; else echo OTHER; fi`
   );
   return out.includes('NATIVE');
 }
@@ -235,7 +244,11 @@ function nativeInstalled(device: Device, key: string): boolean {
  * appinfo, so `deploy` must not settle for a script-only `update` there.
  */
 function lifecyclePatched(device: Device, key: string): boolean {
-  const info = remote(device, key, `cat '${APP_DIR}/appinfo.json' 2>/dev/null`);
+  const info = remote(
+    device,
+    key,
+    `cat ${shq(`${APP_DIR}/appinfo.json`)} 2>/dev/null`
+  );
   return /"closeOnBackground"\s*:\s*true/.test(info);
 }
 
@@ -250,45 +263,80 @@ function deviceStringsPatched(device: Device, key: string): boolean {
   const out = remote(
     device,
     key,
-    `grep -a -c 'ChipsetModelNumber' '${APP_DIR}/cobalt' 2>/dev/null || true`
+    `grep -a -c 'ChipsetModelNumber' ${shq(`${APP_DIR}/cobalt`)} 2>/dev/null || true`
   );
   return /^\s*0\s*$/.test(out.trim());
 }
 
-function sshArgs(device: Device, key: string): string[] {
+/** Options shared by ssh and scp: legacy host-key algorithms, a pinned host key. */
+function sshOptions(): string[] {
+  mkdirSync(join(homedir(), '.ssh'), { recursive: true });
   return [
-    '-q',
-    '-i',
-    key,
-    '-p',
-    device.port,
     '-o',
     'HostKeyAlgorithms=+ssh-rsa',
     '-o',
     'PubkeyAcceptedAlgorithms=+ssh-rsa',
     '-o',
-    'StrictHostKeyChecking=no',
+    'StrictHostKeyChecking=accept-new',
     '-o',
-    `UserKnownHostsFile=${devNull}`,
+    // Quoted, with forward slashes: ssh tokenises -o values, so a profile
+    // path with a space (C:\Users\A B) would otherwise split.
+    `UserKnownHostsFile="${KNOWN_HOSTS.replace(/\\/g, '/')}"`,
     '-o',
-    'ConnectTimeout=10',
-    `${device.user}@${device.host}`
+    'ConnectTimeout=10'
   ];
 }
 
-function remote(device: Device, key: string, script: string): string {
-  const result = spawnSync('ssh', [...sshArgs(device, key), script], {
+/** Forgets the TV's pinned host key, e.g. after a factory reset gave it a new one. */
+function resetHostKey(device: Device): void {
+  if (!existsSync(KNOWN_HOSTS)) return;
+  const entry =
+    device.port === '22' ? device.host : `[${device.host}]:${device.port}`;
+  spawnSync('ssh-keygen', ['-R', entry, '-f', KNOWN_HOSTS], {
     encoding: 'utf8'
   });
+  console.log(`native: forgot the pinned host key of ${entry}`);
+}
+
+const hostKeyHint = (stderr: string): string =>
+  /REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed/i.test(
+    stderr
+  )
+    ? '\nThe TV answered with a different host key than the one pinned in ' +
+      `${KNOWN_HOSTS}. If the TV was reset, rerun with --reset-host-key; ` +
+      'otherwise something else is answering at its address.'
+    : '';
+
+function remote(device: Device, key: string, script: string): string {
+  const result = spawnSync(
+    'ssh',
+    [
+      '-q',
+      '-i',
+      key,
+      '-p',
+      device.port,
+      ...sshOptions(),
+      `${device.user}@${device.host}`,
+      script
+    ],
+    { encoding: 'utf8' }
+  );
   if (result.status !== 0) {
-    throw new Error(`ssh failed (${result.status}): ${result.stderr}`);
+    throw new Error(
+      `ssh failed (${result.status}): ${result.stderr}${hostKeyHint(result.stderr ?? '')}`
+    );
   }
   return result.stdout;
 }
 
 function push(device: Device, key: string, local: string, to: string): void {
-  const args = sshArgs(device, key);
-  // scp wants -P for the port and does not take the user@host as a trailing argument.
+  // scp (SFTP mode since OpenSSH 9) does not shell-parse the remote path, so it
+  // cannot be quoted; only plain absolute paths are accepted instead.
+  if (!/^\/[\w./-]+$/.test(to) || to.split('/').includes('..')) {
+    throw new Error(`refusing to copy to an unusual remote path: ${to}`);
+  }
+  // scp wants -P for the port.
   const result = spawnSync(
     'scp',
     [
@@ -297,31 +345,28 @@ function push(device: Device, key: string, local: string, to: string): void {
       key,
       '-P',
       device.port,
-      '-o',
-      'HostKeyAlgorithms=+ssh-rsa',
-      '-o',
-      'PubkeyAcceptedAlgorithms=+ssh-rsa',
-      '-o',
-      'StrictHostKeyChecking=no',
-      '-o',
-      `UserKnownHostsFile=${devNull}`,
+      ...sshOptions(),
       local,
-      `${args[args.length - 1]}:${to}`
+      `${device.user}@${device.host}:${to}`
     ],
     { encoding: 'utf8' }
   );
-  if (result.status !== 0) throw new Error(`scp failed: ${result.stderr}`);
+  if (result.status !== 0) {
+    throw new Error(
+      `scp failed: ${result.stderr}${hostKeyHint(result.stderr ?? '')}`
+    );
+  }
 }
 
 function isRunning(device: string): boolean {
-  return ares('ares-launch', ['-d', device, '-r'], true).includes(APP_ID);
+  return ares('ares-launch', ['-d', device, '-r']).includes(APP_ID);
 }
 
 /** Closes the app and waits until it has really exited. */
 async function closeApp(device: string): Promise<void> {
   if (!isRunning(device)) return;
   try {
-    ares('ares-launch', ['-d', device, '-c', APP_ID], true);
+    ares('ares-launch', ['-d', device, '-c', APP_ID]);
   } catch {
     // Already gone.
   }
@@ -330,10 +375,19 @@ async function closeApp(device: string): Promise<void> {
   /* eslint-enable no-await-in-loop */
 }
 
-/** The scripts the native package carries, from the current dist/ build. */
+/** The scripts the native package carries, from the current dist/ build (which must be a Cobalt-UA one). */
 function nativeScripts(modelFull: string): { preload: string; main: string } {
-  const early = readFileSync(repoPath('dist/native/nativeEarly.js'), 'utf8');
-  const full = readFileSync(repoPath('dist/native/nativeMain.js'), 'utf8');
+  const appInfo = appPath('dist/appinfo.json');
+  if (
+    !existsSync(appInfo) ||
+    !isCobaltBuildAppInfo(readFileSync(appInfo, 'utf8'))
+  ) {
+    throw new Error(
+      'dist/ is not a Cobalt-UA build (its SponsorBlock and UA would be wrong natively); run `npm run build:fhd:cobalt` first'
+    );
+  }
+  const early = readFileSync(appPath('dist/native/nativeEarly.js'), 'utf8');
+  const full = readFileSync(appPath('dist/native/nativeMain.js'), 'utf8');
   return { preload: buildPreload(early, modelFull), main: buildMain(full) };
 }
 
@@ -346,27 +400,24 @@ interface PackageOptions {
   modelFull: string;
 }
 
-function buildPackage(options: PackageOptions): string {
-  const members = readAr(readFileSync(options.runtime));
+/** A runtime IPK's members and its data files, checked against what YT-X injects into. */
+function readRuntime(file: string) {
+  const members = readAr(readFileSync(file));
   const data = members.find((m) => m.name === 'data.tar.gz');
   const control = members.find((m) => m.name === 'control.tar.gz');
   const marker = members.find((m) => m.name === 'debian-binary');
   if (!data || !control || !marker) {
     throw new Error('runtime IPK is missing ar members');
   }
-
   const entries = readTarGz(data.data);
-  checkRuntimeContract(entries, APP_ID);
+  const { version } = checkRuntimeContract(entries, APP_ID);
+  return { control, marker, entries, version };
+}
+
+function buildPackage(options: PackageOptions): string {
+  const { control, marker, entries, version } = readRuntime(options.runtime);
   const info = entries.find((e) => e.name === `${DATA_ROOT}/appinfo.json`);
-  let runtimeVersion: string | undefined;
-  try {
-    runtimeVersion = (
-      JSON.parse(info?.data.toString('utf8') ?? '{}') as { version?: string }
-    ).version;
-  } catch {
-    runtimeVersion = undefined;
-  }
-  const note = untestedRuntimeNote(runtimeVersion);
+  const note = untestedRuntimeNote(version);
   if (note) console.warn(`native: warning: ${note}`);
   // SAM only re-reads appinfo on install, so this is what `setup` applies; a
   // script-only `update` cannot change it.
@@ -409,21 +460,23 @@ async function clean(device: Device, key: string): Promise<void> {
   console.log('native: closing the running app');
   await closeApp(device.name);
 
-  const installed = ares('ares-install', ['-d', device.name, '--list'], true);
+  const installed = ares('ares-install', ['-d', device.name, '--list']);
   for (const pkg of STALE_PACKAGES) {
     if (!installed.includes(pkg)) continue;
     console.log(`native: removing stale package ${pkg}`);
-    ares('ares-install', ['-d', device.name, '-r', pkg], true);
+    ares('ares-install', ['-d', device.name, '-r', pkg]);
   }
 
   console.log('native: removing launcher scripts and stale files');
-  const rm = STALE_REMOTE_PATHS.map((p) => `rm -rf '${p}'`).join('; ');
+  const rm = STALE_REMOTE_PATHS.map((p) => `rm -rf ${shq(p)}`).join('; ');
+  const cobalt = shq(`${APP_DIR}/cobalt`);
+  const real = shq(`${APP_DIR}/cobalt.real`);
   // A wrapper script at `cobalt` is replaced by the ELF it moved aside.
   const script = [
-    `if [ -e '${APP_DIR}/cobalt.real' ]; then mv -f '${APP_DIR}/cobalt.real' '${APP_DIR}/cobalt'; fi`,
+    `if [ -e ${real} ]; then mv -f ${real} ${cobalt}; fi`,
     rm,
-    `rm -f '${APP_DIR}'/core.* 2>/dev/null`,
-    `if [ -e '${APP_DIR}/cobalt' ] && [ "$(head -c 4 '${APP_DIR}/cobalt' | od -An -c | tr -d ' ')" != '177ELF' ]; then echo NOT_ELF; fi`
+    `rm -f ${shq(APP_DIR)}/core.* 2>/dev/null`,
+    `if [ -e ${cobalt} ] && [ "$(head -c 4 ${cobalt} | od -An -c | tr -d ' ')" != '177ELF' ]; then echo NOT_ELF; fi`
   ].join('; ');
   const output = remote(device, key, script);
   if (output.includes('NOT_ELF')) {
@@ -433,14 +486,31 @@ async function clean(device: Device, key: string): Promise<void> {
   }
 }
 
+/** A private temporary folder, removed by the returned cleanup. */
+function scratchDir(): { dir: string; cleanup: () => void } {
+  const dir = mkdtempSync(join(tmpdir(), 'ytx-native-update-'));
+  return {
+    dir,
+    cleanup: () => rmSync(dir, { recursive: true, force: true })
+  };
+}
+
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);
-  const deviceName = flag(rest, '--device') ?? 'tv';
-  const keyFlag = flag(rest, '--key') ?? process.env['YTX_SSH_KEY'];
-  const modelFullFlag = flag(rest, '--model-full');
-  const runtime = flag(rest, '--runtime') ?? process.env['YTX_NATIVE_RUNTIME'];
-  const out = flag(rest, '--out') ?? repoPath('dist-native');
-  const firmwareFlag = flag(rest, '--firmware');
+  const deviceName = deviceArg(rest) ?? 'tv';
+  const keyFlag = optionValue(rest, ['--key']) ?? process.env['YTX_SSH_KEY'];
+  const modelFullFlag = optionValue(rest, ['--model-full']);
+  if (modelFullFlag !== undefined) checkIdentity('modelFull', modelFullFlag);
+  const modelFlag = optionValue(rest, ['--model']);
+  if (modelFlag !== undefined) checkIdentity('model', modelFlag);
+  const firmwareFlag = optionValue(rest, ['--firmware']);
+  if (firmwareFlag !== undefined) checkIdentity('firmware', firmwareFlag);
+  const yearFlag = optionValue(rest, ['--year']);
+  if (yearFlag !== undefined) checkIdentity('year', yearFlag);
+  const runtime =
+    optionValue(rest, ['--runtime']) ?? process.env['YTX_NATIVE_RUNTIME'];
+  const out = optionValue(rest, ['--out']) ?? appPath('dist-native');
+  const noDeviceStrings = hasFlag(rest, '--no-device-strings');
   /**
    * The platform strings patched into the stock binary. On by default for the
    * device commands: unpatched, the Cobalt UA reports "BrandName, ModelName"
@@ -449,21 +519,37 @@ async function main(): Promise<void> {
    * out everywhere. Model and firmware come from `ares-device -i` on a device.
    */
   const deviceStrings = (
-    info: DeviceInfo | undefined,
+    info: DeviceIdentity | undefined,
     byDefault: boolean
   ): DeviceStrings | undefined =>
-    (byDefault || rest.includes('--device-strings')) &&
-    !rest.includes('--no-device-strings')
+    (byDefault || hasFlag(rest, '--device-strings')) && !noDeviceStrings
       ? {
-          model: flag(rest, '--model') ?? elfModelName(info?.modelFull ?? ''),
+          model: modelFlag ?? elfModelName(info?.modelFull ?? ''),
           firmware: firmwareFlag ?? info?.firmware ?? '1.0',
-          year: flag(rest, '--year') ?? '2025'
+          year: yearFlag ?? '2025'
         }
       : undefined;
 
+  // The decrypted key copy (if any) must not outlive the run, whatever ends it.
   let key: string | undefined;
   let cleanupKey: (() => void) | undefined;
-  process.on('exit', () => cleanupKey?.());
+  const releaseKey = (): void => {
+    const cleanup = cleanupKey;
+    cleanupKey = undefined;
+    key = undefined;
+    cleanup?.();
+  };
+  process.on('exit', releaseKey);
+  for (const [signal, code] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+    ['SIGHUP', 129]
+  ] as const) {
+    process.on(signal, () => {
+      releaseKey();
+      process.exit(code);
+    });
+  }
 
   /** `--runtime` / YTX_NATIVE_RUNTIME, else the file pinned in runtime.lock.json. */
   const needRuntime = (): Promise<string> => resolveRuntime(runtime);
@@ -483,43 +569,51 @@ async function main(): Promise<void> {
     key = derived.key;
     return key;
   };
-  let deviceInfo: DeviceInfo | undefined;
-  const infoOf = (device: Device): DeviceInfo =>
-    (deviceInfo ??= readDeviceInfo(device.name));
+  let deviceInfo: DeviceIdentity | undefined;
+  const readIdentity = (name: string): DeviceIdentity => {
+    const { identity } = readDeviceIdentity(name);
+    if (identity.malformed) {
+      console.warn(
+        'native: ignoring a malformed modelName/firmwareVersion from ares-device'
+      );
+    }
+    return identity;
+  };
+  const infoOf = (device: Device): DeviceIdentity =>
+    (deviceInfo ??= readIdentity(device.name));
   /** `--model-full`, else the selected TV's SKU; `''` when neither is available. */
   const modelFull = (device: Device): string =>
     modelFullFlag ?? infoOf(device).modelFull ?? '';
 
+  // Resolved once: the device commands all need it, `package` does not.
+  let resolved: Device | undefined;
+  const device = (): Device => {
+    if (resolved) return resolved;
+    resolved = resolveDevice(deviceName);
+    if (hasFlag(rest, '--reset-host-key')) resetHostKey(resolved);
+    return resolved;
+  };
+
   // `deploy` picks the step the TV needs: `update` keeps the session of an
   // installed native app whose appinfo already has the exit lifecycle and whose
-  // binary has real platform strings; a fresh install, one built before that
-  // lifecycle, or one still reporting placeholders has no session worth keeping
-  // and gets a full `setup` (SAM only re-reads appinfo and only an install swaps
-  // the binary).
+  // binary has real platform strings (unless they were opted out of); anything
+  // else has no session worth keeping and gets a full `setup` (SAM only re-reads
+  // appinfo and only an install swaps the binary).
   let action = command;
   if (command === 'deploy') {
-    const device = resolveDevice(deviceName);
-    const key = needKey(device);
-    const native = nativeInstalled(device, key);
-    if (!native) {
-      action = 'setup';
-      console.log(
-        'native: the native app is not installed; running a full setup'
-      );
-    } else if (!lifecyclePatched(device, key)) {
-      action = 'setup';
-      console.log(
-        'native: the installed appinfo lacks the exit lifecycle; running a full setup (this signs the app out)'
-      );
-    } else if (!deviceStringsPatched(device, key)) {
-      action = 'setup';
-      console.log(
-        'native: the installed binary still reports the stock platform strings; running a full setup (this signs the app out)'
-      );
-    } else {
-      action = 'update';
-      console.log('native: the native app is installed; updating its scripts');
-    }
+    const target = device();
+    const sshKey = needKey(target);
+    const native = nativeInstalled(target, sshKey);
+    const decision = chooseDeployAction(
+      {
+        native,
+        lifecyclePatched: native && lifecyclePatched(target, sshKey),
+        stringsPatched: native && deviceStringsPatched(target, sshKey)
+      },
+      !noDeviceStrings
+    );
+    action = decision.action;
+    console.log(`native: ${decision.reason}`);
   }
 
   switch (action) {
@@ -533,86 +627,92 @@ async function main(): Promise<void> {
       });
       return;
     case 'clean': {
-      const device = resolveDevice(deviceName);
-      await clean(device, needKey(device));
+      const target = device();
+      await clean(target, needKey(target));
+      releaseKey();
       return;
     }
     case 'setup': {
-      const device = resolveDevice(deviceName);
+      const target = device();
       const file = buildPackage({
         runtime: await needRuntime(),
         out,
-        deviceStrings: deviceStrings(infoOf(device), true),
-        modelFull: modelFull(device)
+        deviceStrings: deviceStrings(infoOf(target), true),
+        modelFull: modelFull(target)
       });
-      await clean(device, needKey(device));
+      await clean(target, needKey(target));
+      // The rest goes through ares, which holds its own credentials.
+      releaseKey();
       // The stock id is also the userscript app's id: reinstalling replaces it.
       try {
-        ares('ares-install', ['-d', device.name, '-r', APP_ID], true);
+        ares('ares-install', ['-d', target.name, '-r', APP_ID]);
       } catch {
         // Not installed yet.
       }
-      ares('ares-install', ['-d', device.name, file]);
+      ares('ares-install', ['-d', target.name, file], true);
       console.log(`native: waiting ${RELAUNCH_GAP_MS / 1000}s before launch`);
       await sleep(RELAUNCH_GAP_MS);
-      ares('ares-launch', ['-d', device.name, APP_ID]);
+      ares('ares-launch', ['-d', target.name, APP_ID], true);
       return;
     }
     case 'update': {
-      const device = resolveDevice(deviceName);
-      if (!lifecyclePatched(device, needKey(device))) {
+      const target = device();
+      const sshKey = needKey(target);
+      if (!lifecyclePatched(target, sshKey)) {
         console.warn(
           'native: the installed appinfo lacks the exit lifecycle; run setup once to apply it (it signs the app out)'
         );
-      } else if (!deviceStringsPatched(device, needKey(device))) {
+      } else if (!noDeviceStrings && !deviceStringsPatched(target, sshKey)) {
         console.warn(
           'native: the installed binary still reports the stock platform strings; run setup once to patch it (it signs the app out)'
         );
       }
-      const scripts = nativeScripts(modelFull(device));
-      if (runtime) {
-        // A new patched binary goes in beside the old one and is renamed over it, so the stored session stays.
-        const entries = readTarGz(
-          readAr(readFileSync(runtime)).find((m) => m.name === 'data.tar.gz')
-            ?.data ?? Buffer.alloc(0)
-        );
-        checkRuntimeContract(entries, APP_ID);
-        const elf = entries.find((e) => e.name === `${DATA_ROOT}/cobalt`);
-        if (!elf) throw new Error('runtime IPK has no cobalt binary');
-        const strings = deviceStrings(infoOf(device), true);
-        const body = strings ? patchDeviceStrings(elf.data, strings) : elf.data;
-        const tmp = join(process.env['TEMP'] ?? '.', 'ytx-native-update');
-        mkdirSync(tmp, { recursive: true });
-        const local = join(tmp, 'cobalt');
-        writeFileSync(local, body);
-        await closeApp(device.name);
-        push(device, needKey(device), local, `${APP_DIR}/cobalt.new`);
-        remote(
-          device,
-          needKey(device),
-          `chmod 755 '${APP_DIR}/cobalt.new' && mv -f '${APP_DIR}/cobalt.new' '${APP_DIR}/cobalt'`
-        );
-      }
-      const dir = join(process.env['TEMP'] ?? '.', 'ytx-native-update');
-      mkdirSync(dir, { recursive: true });
-      await closeApp(device.name);
-      for (const [name, body] of [
-        ['adblockPreload.js', scripts.preload],
-        ['adblockMain.js', scripts.main]
-      ] as const) {
-        const local = join(dir, name);
-        writeFileSync(local, body);
-        // The shipped files belong to root (644), but the folder is group-writable: write beside it and rename over it.
-        push(device, needKey(device), local, `${SCRIPT_DIR}/${name}.new`);
-        remote(
-          device,
-          needKey(device),
-          `mv -f '${SCRIPT_DIR}/${name}.new' '${SCRIPT_DIR}/${name}'`
-        );
+      const scripts = nativeScripts(modelFull(target));
+      const scratch = scratchDir();
+      try {
+        if (runtime) {
+          // A new patched binary goes in beside the old one and is renamed over it, so the stored session stays.
+          const { entries } = readRuntime(await needRuntime());
+          const elf = entries.find((e) => e.name === `${DATA_ROOT}/cobalt`);
+          if (!elf) throw new Error('runtime IPK has no cobalt binary');
+          const strings = deviceStrings(infoOf(target), true);
+          const body = strings
+            ? patchDeviceStrings(elf.data, strings)
+            : elf.data;
+          const local = join(scratch.dir, 'cobalt');
+          writeFileSync(local, body);
+          await closeApp(target.name);
+          const staged = `${APP_DIR}/cobalt.new`;
+          push(target, sshKey, local, staged);
+          remote(
+            target,
+            sshKey,
+            `chmod 755 ${shq(staged)} && mv -f ${shq(staged)} ${shq(`${APP_DIR}/cobalt`)}`
+          );
+        }
+        await closeApp(target.name);
+        for (const [name, body] of [
+          ['adblockPreload.js', scripts.preload],
+          ['adblockMain.js', scripts.main]
+        ] as const) {
+          const local = join(scratch.dir, name);
+          writeFileSync(local, body);
+          // The shipped files belong to root (644), but the folder is group-writable: write beside it and rename over it.
+          const staged = `${SCRIPT_DIR}/${name}.new`;
+          push(target, sshKey, local, staged);
+          remote(
+            target,
+            sshKey,
+            `mv -f ${shq(staged)} ${shq(`${SCRIPT_DIR}/${name}`)}`
+          );
+        }
+      } finally {
+        scratch.cleanup();
+        releaseKey();
       }
       console.log(`native: waiting ${RELAUNCH_GAP_MS / 1000}s before launch`);
       await sleep(RELAUNCH_GAP_MS);
-      ares('ares-launch', ['-d', device.name, APP_ID]);
+      ares('ares-launch', ['-d', target.name, APP_ID], true);
       return;
     }
     default:

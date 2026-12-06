@@ -8,12 +8,12 @@ import {
   textScaleModes
 } from '../config/config';
 import { PANEL, SPONSOR_POPUP } from '../config/ui-text';
-import { REMOTE_KEYS } from '../core/utils';
-import { canTurnOffScreen, turnOffScreen } from '../platform/screen-off';
+import { isNativeBuild } from '../platform/is-native';
+import { turnOffScreen } from '../platform/screen-off';
 import { SEGMENT_CATEGORIES } from '../features/sponsorblock/categories';
 import {
   createActionRow,
-  createAlignedCycleControl,
+  createCycleControl,
   createConfigCheckbox,
   createSection,
   createVideoCodecControl,
@@ -22,6 +22,12 @@ import {
 import { PAGE_IDS, PANEL_TITLE_ID, pageAttrs, tabAttrs } from './a11y';
 import { createElement } from './dom';
 import type { OptionsPanel } from './panel-state';
+
+/**
+ * Whether SponsorBlock ships in this build. native-main.ts never loads it, so a
+ * native package built from a webOS-UA dist/ must not offer its settings either.
+ */
+const SPONSORBLOCK_AVAILABLE = __YTX_SPONSORBLOCK__ && !isNativeBuild();
 
 export function createOptionsPanel(onClose: () => void): OptionsPanel {
   const elmContainer: OptionsPanel = Object.assign(
@@ -33,21 +39,8 @@ export function createOptionsPanel(onClose: () => void): OptionsPanel {
       // The focus trap in panel-keys.ts and Back-to-close make this truthful;
       // the app root is deliberately not aria-hidden (it would fight YouTube's focus engine).
       'aria-modal': 'true',
-      'aria-labelledby': PANEL_TITLE_ID,
-      events: {
-        keydown: (e) => {
-          if (
-            e.key === 'Escape' ||
-            e.key === 'Back' ||
-            e.keyCode === REMOTE_KEYS.BACK.keyCode ||
-            e.code === 'Backspace'
-          ) {
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            onClose();
-          }
-        }
-      }
+      // Back, Escape and Backspace close it from panel-keys.ts's capture handler.
+      'aria-labelledby': PANEL_TITLE_ID
     }),
     {
       activePage: 0,
@@ -155,14 +148,20 @@ export function createOptionsPanel(onClose: () => void): OptionsPanel {
   elmContainer.appendChild(elmClose);
   elmContainer.appendChild(tabMenu);
 
-  const pageMain = createElement('div', {
-    class: 'ytx-settings-page',
-    id: PAGE_IDS[0],
-    ...pageAttrs(0)
-  });
-  pages[0] = pageMain;
+  /** Creates page `index` holding `sections` and adds it to the panel; only the first page starts visible. */
+  const makePage = (index: number, sections: HTMLElement[]): void => {
+    const page = createElement('div', {
+      class: 'ytx-settings-page',
+      id: PAGE_IDS[index] ?? '',
+      ...pageAttrs(index),
+      ...(index === 0 ? {} : { style: { display: 'none' } })
+    });
+    for (const section of sections) page.appendChild(section);
+    pages[index] = page;
+    elmContainer.appendChild(page);
+  };
 
-  pageMain.appendChild(
+  makePage(0, [
     createSection(
       PANEL.sections.videoPlayer,
       [
@@ -171,34 +170,25 @@ export function createOptionsPanel(onClose: () => void): OptionsPanel {
         createConfigCheckbox('showTimeRemaining'),
         createConfigCheckbox('loadRowsAhead'),
         createVideoCodecControl(),
-        createAlignedCycleControl('playbackSpeed', playbackSpeedModes),
+        createCycleControl('playbackSpeed', playbackSpeedModes),
         createConfigCheckbox('keepPlaying')
       ],
       true
     )
-  );
-  elmContainer.appendChild(pageMain);
+  ]);
 
   // Remaining pages build off the critical path, one per animation frame; setActivePage() forces a synchronous build if reached first.
   const pageBuilders: ((() => void) | null)[] = [
     null,
     function buildUITweaksPage() {
-      const pageUITweaks = createElement('div', {
-        class: 'ytx-settings-page',
-        id: PAGE_IDS[1],
-        ...pageAttrs(1),
-        style: { display: 'none' }
-      });
-      pages[1] = pageUITweaks;
-
-      pageUITweaks.appendChild(
+      makePage(1, [
         createSection(
           PANEL.sections.playerUiTweaks,
           [
             createConfigCheckbox('pointerSettingsButton'),
             createConfigCheckbox('keyboardSearch'),
             createConfigCheckbox('disableAnimations'),
-            createAlignedCycleControl('uiTextScale', textScaleModes),
+            createCycleControl('uiTextScale', textScaleModes),
             createConfigCheckbox('autoAccountSelect'),
             createConfigCheckbox('disableAutoCaptions'),
             createConfigCheckbox('hideLogo'),
@@ -212,91 +202,56 @@ export function createOptionsPanel(onClose: () => void): OptionsPanel {
           ],
           true
         )
-      );
-
-      elmContainer.appendChild(pageUITweaks);
+      ]);
     },
     function buildSystemPage() {
-      const pageSystem = createElement('div', {
-        class: 'ytx-settings-page',
-        id: PAGE_IDS[2],
-        ...pageAttrs(2),
-        style: { display: 'none' }
-      });
-      pages[2] = pageSystem;
-
-      pageSystem.appendChild(
+      makePage(2, [
         createSection(PANEL.sections.system, [
           createConfigCheckbox('blockWebosCast'),
-          createAlignedCycleControl('panelCareMode', panelCareModes),
-          ...(canTurnOffScreen()
-            ? [
-                createActionRow(PANEL.screenOff, () => {
-                  onClose();
-                  turnOffScreen();
-                })
-              ]
-            : [])
+          createCycleControl('panelCareMode', panelCareModes),
+          // Every build can black the screen; the Luna route only changes how.
+          createActionRow(PANEL.screenOff, () => {
+            onClose();
+            turnOffScreen();
+          })
         ])
-      );
-
-      elmContainer.appendChild(pageSystem);
+      ]);
     },
     function buildPrivacyPage() {
-      const pagePrivacy = createElement('div', {
-        class: 'ytx-settings-page',
-        id: PAGE_IDS[3],
-        ...pageAttrs(3),
-        style: { display: 'none' }
-      });
-      pages[3] = pagePrivacy;
-
-      pagePrivacy.appendChild(
+      makePage(3, [
         createSection(PANEL.sections.privacy, [
           createConfigCheckbox('keepPlaybackTracking'),
           createConfigCheckbox('enableTrackingBlock')
         ])
-      );
-
-      elmContainer.appendChild(pagePrivacy);
+      ]);
     },
     function buildSponsorPage() {
-      const pageSponsor = createElement('div', {
-        class: 'ytx-settings-page',
-        id: PAGE_IDS[4],
-        ...pageAttrs(4),
-        style: { display: 'none' }
-      });
-      pages[4] = pageSponsor;
-
-      pageSponsor.appendChild(
+      makePage(4, [
         createSection(PANEL.sections.adBlocking, [
           createConfigCheckbox('enableAdBlock'),
-          ...(__YTX_SPONSORBLOCK__
+          ...(SPONSORBLOCK_AVAILABLE
             ? [createConfigCheckbox('enableSponsorBlock')]
             : [])
-        ])
-      );
-
-      // Cobalt builds carry no SponsorBlock (the page CSP blocks its servers).
-      if (__YTX_SPONSORBLOCK__) {
-        pageSponsor.appendChild(
-          createSection(
-            SPONSOR_POPUP.sectionTitle,
-            [
-              ...SEGMENT_CATEGORIES.map((c) =>
-                createConfigCheckbox(c.configKey)
-              ),
-              createConfigCheckbox('enableMutedSegments'),
-              createConfigCheckbox('sbPeriodicRefresh'),
-              createConfigCheckbox('skipSegmentsOnce')
-            ],
-            true,
-            SPONSOR_POPUP.attribution
-          )
-        );
-      }
-      elmContainer.appendChild(pageSponsor);
+        ]),
+        // Cobalt builds carry no SponsorBlock (the page CSP blocks its servers).
+        ...(SPONSORBLOCK_AVAILABLE
+          ? [
+              createSection(
+                SPONSOR_POPUP.sectionTitle,
+                [
+                  ...SEGMENT_CATEGORIES.map((c) =>
+                    createConfigCheckbox(c.configKey)
+                  ),
+                  createConfigCheckbox('enableMutedSegments'),
+                  createConfigCheckbox('sbPeriodicRefresh'),
+                  createConfigCheckbox('skipSegmentsOnce')
+                ],
+                true,
+                SPONSOR_POPUP.attribution
+              )
+            ]
+          : [])
+      ]);
     }
   ];
 

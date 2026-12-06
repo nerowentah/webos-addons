@@ -50,3 +50,24 @@ export function deviceArg(
 ): string | undefined {
   return optionValue(argv, ['-d', '--device']) ?? env['YTX_DEVICE'];
 }
+
+/**
+ * The arguments that are neither flags nor the values of `valueFlags`
+ * (e.g. `drive.ts -d tv "down,ok" shot.png` -> ["down,ok", "shot.png"]).
+ */
+export function positionals(
+  argv: readonly string[],
+  valueFlags: readonly string[]
+): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? '';
+    if (valueFlags.includes(arg)) {
+      i++;
+      continue;
+    }
+    if (arg.startsWith('-') && arg.length > 1) continue;
+    out.push(arg);
+  }
+  return out;
+}

@@ -83,11 +83,6 @@ export function getDeviceInfo(): Promise<WebOSDeviceInfo | null> {
   return cached;
 }
 
-/** Whether the Luna bridge is reachable. */
-export function hasLunaBridge(): boolean {
-  return typeof window.webOS?.service?.request === 'function';
-}
-
 /** `webOSTV.js` build version. Absent without the library. */
 export function getLibVersion(): string | undefined {
   const version = window.webOS?.libVersion;

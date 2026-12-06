@@ -1,29 +1,22 @@
+// Writes the Homebrew Channel single-app manifest for the built IPK.
 // Usage: node tools/build/gen-manifest.ts <outfile> [--ipk-url <absolute-url>]
+// (after a package step; the IPK is the one dist/appinfo.json names).
 import fs from 'node:fs';
-import path from 'node:path';
 import appinfo from '../../assets/appinfo.json' with { type: 'json' };
+import { optionValue, positionals } from '../lib/args.ts';
+import { insideCwd } from '../lib/paths.ts';
 import { buildPackage, ipkMeta } from './feed.ts';
-import { getVersion, getRepository } from './version.ts';
+import { builtWebIpk, getRepository } from './version.ts';
 
-const requested = process.argv[2];
-if (!requested) throw new Error('Usage: gen-manifest <outfile>');
+const argv = process.argv.slice(2);
+const [requested] = positionals(argv, ['--ipk-url']);
+if (!requested)
+  throw new Error('Usage: gen-manifest <outfile> [--ipk-url URL]');
+const outfile = insideCwd('gen-manifest', requested);
 
-// The output path is caller-supplied, so confine it to the working tree: an
-// absolute or escaping path could write anywhere a dev runs the tool.
-if (path.isAbsolute(requested)) {
-  throw new Error('gen-manifest: <outfile> must be a relative path');
-}
-const outfile = path.resolve(requested);
-const repoRoot = path.resolve(process.cwd());
-if (!outfile.startsWith(`${repoRoot}${path.sep}`)) {
-  throw new Error(`gen-manifest: <outfile> must stay within ${repoRoot}`);
-}
-
-const ipkfile = `${appinfo.id}_${getVersion()}_all.ipk`;
-
-const urlFlag = process.argv.indexOf('--ipk-url');
-const ipkUrl = urlFlag === -1 ? ipkfile : (process.argv[urlFlag + 1] ?? '');
-if (urlFlag !== -1 && !ipkUrl.startsWith('https://')) {
+const ipk = builtWebIpk();
+const ipkUrl = optionValue(argv, ['--ipk-url']) ?? ipk.name;
+if (ipkUrl !== ipk.name && !ipkUrl.startsWith('https://')) {
   throw new Error('gen-manifest: --ipk-url must be an absolute https URL');
 }
 
@@ -38,9 +31,9 @@ fs.writeFileSync(
   JSON.stringify(
     buildPackage({
       appinfo,
-      version: getVersion(),
+      version: ipk.version,
       ipkUrl,
-      meta: ipkMeta(ipkfile),
+      meta: ipkMeta(ipk.file),
       owner: repository.owner,
       repo: repository.repo
     })

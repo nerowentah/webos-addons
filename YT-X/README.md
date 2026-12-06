@@ -418,7 +418,7 @@ What differs on the native build:
 
 Sign-in and cast names: YT-X rewrites the sign-in `device_model` to the full SKU (`--model-full`) so Google files the TV under "Television", and the lounge screen is named `YTX - LG webOS TV <full model>` (the brand field carries the `YTX - LG` prefix, the model field the whole `modelName`, e.g. `YTX - LG webOS TV 65QNED86ASA.ATSFLJD`). The system Cast receiver keeps its own name (`[LG] webOS TV <model>`). Google keeps one screen record per registration, so every `setup` leaves an old entry on phones; remove old TVs under Settings > Watch on TV, and prefer `update` over `setup`.
 
-Debugging the native build: the runtime ships no `/json` debugger endpoint (every path on port 9222 answers 404), but its WebDriver server on `[::1]:4444` runs scripts in the page and takes screenshots; forward it with `ssh -L 14444:[::1]:4444 <tv>` and use the standard `/session` endpoints. YT-X's scripts are injected from a `file://` origin, so the page reports their uncaught errors as a bare `Script error.`; failures YT-X catches on purpose are kept in `window.__ytxFails`. To find a misbehaving module without rebuilding, put module names (as listed in `src/native-main.ts`, comma-separated) in `localStorage['ytx-skip']` and relaunch.
+Debugging the native build: the runtime ships no `/json` debugger endpoint (every path on port 9222 answers 404), but its WebDriver server on `[::1]:4444` runs scripts in the page and takes screenshots; forward it with `ssh -L 14444:[::1]:4444 <tv>` and use the standard `/session` endpoints. YT-X's scripts are injected from a `file://` origin, so the page reports their uncaught errors as a bare `Script error.`; failures YT-X catches on purpose are kept in `window.__ytxFails`, and script errors and failed modules in `window.__ytxErrs` / `localStorage['ytx-err']` (`src/core/diag.ts`); each module's status is in `window.__ytxModules`, and the detected panel and engine in `window.__ytxSpecs`. The log that survives restarts is `localStorage['ytx-log']`; `npm run logs -- --native` saves it to a folder. To find a misbehaving module without rebuilding, put module names (as listed in `src/modules.ts`, comma-separated; the web builds honour it too) in `localStorage['ytx-skip']` and relaunch.
 
 Check a running build with `npm run verify:ytx -- --suite native --port 19222` (see below). `npm run capture:identity` writes a redacted sign-in identity report to `dist/`.
 
@@ -451,10 +451,12 @@ to cut graphics memory, or on 720p sets where it is a pixel-for-pixel match.
 
 ### Layout of `src/` and `tools/`
 
-The userscript (`src/userScript.ts`, webOS browser) and the native Cobalt bundle
-(`src/native-main.ts`) load the same feature modules in the same order, apart
-from the pieces that exist because the two video planes differ;
-`tools/tests/native-main.test.ts` names them and fails if the lists drift:
+All three builds (webOS UA, Cobalt UA, native) share one feature-module list,
+`src/modules.ts`. The userscript (`src/userScript.ts`, both web builds) and the
+native Cobalt bundle (`src/native-main.ts`) each pass in only the slots that
+differ because the two video planes differ, and both start the list through
+`src/core/module-loader.ts`, one module at a time, so a module that fails costs
+only its own feature. `tools/tests/modules.test.ts` checks the slots:
 
 | Module                                 | Loaded by | What it fixes                                                          |
 | -------------------------------------- | --------- | ---------------------------------------------------------------------- |
@@ -465,14 +467,14 @@ from the pieces that exist because the two video planes differ;
 
 `tools/` is grouped by purpose, each tool's own test beside it:
 
-| Folder           | Holds                                                                                         |
-| ---------------- | --------------------------------------------------------------------------------------------- |
-| `tools/build/`   | version, UA and resolution selection, packaging, IPK and syntax-floor checks, manifest, audit |
-| `tools/native/`  | native Cobalt packaging, device-string patching, IPK/ar/tar helpers, sign-in identity capture |
-| `tools/device/`  | the on-TV harness: `inspect`, `drive`, `deploy`, `verify-device`, `verify-ytx`                |
-| `tools/compare/` | the Chrome and TV reference comparison                                                        |
-| `tools/tests/`   | unit tests of `src/` code (`npm test` runs every `*.test.ts` under `tools/`)                  |
-| `tools/lib/`     | `load-src` (tests import `src/` modules by path) and the Node resolver hook                   |
+| Folder           | Holds                                                                                                                                                                                                                                          |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tools/build/`   | version, UA and resolution selection, packaging, IPK and syntax-floor checks, manifest, audit                                                                                                                                                  |
+| `tools/native/`  | native Cobalt packaging, device-string patching, IPK/ar/tar helpers, sign-in identity capture                                                                                                                                                  |
+| `tools/device/`  | the on-TV harness: `inspect`, `drive`, `deploy`, `verify-device`, `verify-ytx`                                                                                                                                                                 |
+| `tools/compare/` | the Chrome and TV reference comparison                                                                                                                                                                                                         |
+| `tools/tests/`   | unit tests of `src/` code (`npm test` runs every `*.test.ts` under `tools/`)                                                                                                                                                                   |
+| `tools/lib/`     | `load-src` (tests import `src/` modules by path), the Node resolver hook, `ares` (the shared ares-* runner and `ares-device -i` reader), `args` (flag and device parsing), `paths` (the app directory, wherever a tool is run from) and `hash` |
 
 ### Quality gates
 
@@ -501,6 +503,7 @@ These attach through `ares-inspect` and drive the app over the DevTools protocol
 ```sh
 npm run inspect                              # DOM, focus, video and heap diagnostics
 npm run inspect -- eval "document.querySelectorAll('video').length"
+npm run logs                                 # pull the persistent log + debug state into logs/<device>/<time>/
 npm run drive -- "down,down,ok" shot.png     # keys: up down left right ok back red green yellow blue
 npm run verify:device                        # deploy + on-TV checks (manual, not run in CI)
 npm run compare:tv                            # write the paused-frame TV snapshot (tv.json)
@@ -508,6 +511,8 @@ npm run compare:chrome -- --tv <tv.json>      # Chrome reference probe + DIFFs v
 ```
 
 Add `-d <device>` to pick a device.
+
+YT-X keeps a log across launches in `localStorage['ytx-log']` (`src/core/diag.ts`): each launch with its build and engine, the detected TV, visibility changes, relaunches (parameter names only), exits, the module start summary, script errors and swallowed failures. It holds the newest 300 entries (at most 48 KB), and query strings and video IDs are removed before anything is stored. `npm run logs` copies it with the live debug lists, diagnostics, console output and a screenshot into `logs/<device>/<YYYYMMDD-HHMMSS>/` (`log.txt` is the readable version); `--clear` empties it afterwards, and `--native [--port 19222]` reads the native build through its debug forward.
 
 The device profile needs **both** `passphrase` and `privatekey`
 (`ares-setup-device -m <device> -i privatekey=<keyname>`). Without the key the CLI

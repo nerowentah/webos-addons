@@ -1,5 +1,4 @@
-import { configRead } from '../config/config';
-import { resolvePanelCareMode } from '../platform/tv-specs';
+import { createElement } from './dom';
 import { MAX_UI_TEXT } from '../config/ui-text';
 
 export interface NotificationHandle {
@@ -16,12 +15,11 @@ interface LiveMessage {
 // the initial config, so the care-mode setter is a no-op until then.
 let notificationContainer: HTMLElement | null = null;
 
-function makeEl(tag: 'div', className?: string, text?: string): HTMLElement {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text != null) el.textContent = text;
-  return el;
-}
+const makeEl = (className?: string, text?: string): HTMLElement =>
+  createElement('div', {
+    ...(className ? { class: className } : {}),
+    ...(text != null ? { text } : {})
+  });
 
 /**
  * Hard cap on a toast's length; a few strings interpolate values the app cannot control.
@@ -33,14 +31,11 @@ function clampText(text: string): string {
 
 function ensureContainer(): HTMLElement {
   if (notificationContainer) return notificationContainer;
-  const container = makeEl('div', 'ytx-notification-container');
+  const container = makeEl('ytx-notification-container');
   // Polite live region: a toast's text is announced when it is inserted or changed.
   container.setAttribute('role', 'status');
   container.setAttribute('aria-live', 'polite');
   container.setAttribute('aria-atomic', 'false');
-  const careMode = resolvePanelCareMode(configRead('panelCareMode'));
-  if (careMode !== 'off')
-    container.classList.add(careMode === 'qned' ? 'qned-care' : 'oled-care');
   document.body.appendChild(container);
   notificationContainer = container;
   return container;
@@ -70,8 +65,8 @@ export function showNotification(
     return existing.handle;
   }
 
-  const elmInner = makeEl('div', 'message message-hidden', text);
-  const elm = makeEl('div');
+  const elmInner = makeEl('message message-hidden', text);
+  const elm = makeEl();
   elm.appendChild(elmInner);
   container.appendChild(elm);
 
@@ -127,10 +122,4 @@ export function showNotification(
   const handle: NotificationHandle = { remove, update };
   liveMessages.set(text, { elmInner, handle });
   return handle;
-}
-
-export function setNotificationPanelCare(mode: string): void {
-  if (!notificationContainer) return;
-  notificationContainer.classList.toggle('oled-care', mode === 'oled');
-  notificationContainer.classList.toggle('qned-care', mode === 'qned');
 }

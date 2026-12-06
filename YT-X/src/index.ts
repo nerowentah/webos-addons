@@ -1,4 +1,4 @@
-import { extractLaunchParams, handleLaunch } from './core/utils';
+import { extractLaunchParams, handleLaunch } from './core/launch-url';
 
 function main() {
   const params = extractLaunchParams();

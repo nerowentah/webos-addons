@@ -155,7 +155,17 @@ const configs = [
 
   {
     files: ['src/**/*'],
-    languageOptions: { globals: { ...globals.browser } },
+    // TV code: the Node globals the base config grants are switched off here.
+    languageOptions: {
+      globals: {
+        ...Object.fromEntries(
+          Object.keys(globals.nodeBuiltin)
+            .filter((name) => !(name in globals.browser))
+            .map((name) => [name, 'off' as const])
+        ),
+        ...globals.browser
+      }
+    },
 
     // DOM-injection sinks, scoped to the browser code. `method` flags dynamic
     // script/import sinks, so it would misfire on the Node tools' runtime

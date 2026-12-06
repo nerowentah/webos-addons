@@ -1,5 +1,5 @@
 import './sponsorblock-markers.css';
-import { categoryInfo } from './categories';
+import { categoryColor } from './categories';
 import { markerFrame, type Segment } from './segments';
 
 const CONTAINER_ATTR = 'data-ytx-sponsorblock-container';
@@ -259,8 +259,7 @@ export default class SegmentMarkers {
       marker.style.top = `${frame.top}px`;
       marker.style.width = `${frame.width}px`;
       marker.style.height = `${frame.height}px`;
-      marker.style.backgroundColor =
-        categoryInfo(segment.category)?.color || '#717171';
+      marker.style.backgroundColor = categoryColor(segment.category);
       fragment.appendChild(marker);
     }
     container.appendChild(fragment);

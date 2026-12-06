@@ -40,7 +40,9 @@ if (
   Object.defineProperty(Node.prototype, 'isConnected', {
     configurable: true,
     get(this: Node): boolean {
-      return document.documentElement.contains(this);
+      if (this === document) return true;
+      const root = document.documentElement as Element | null;
+      return root !== null && root.contains(this);
     }
   });
 }
@@ -113,7 +115,8 @@ if (
     return input.type === 'checkbox' ? input : null;
   };
 
-  // Cobalt has no Element.closest either, so the label is found by walking up.
+  // Walks up by hand rather than through the closest() fill above: this runs
+  // on every click, and a parentNode walk needs no selector matching.
   const labelInput = (el: Element): HTMLInputElement | null => {
     for (let node: Node | null = el; node; node = node.parentNode) {
       if ((node as Element).tagName === 'LABEL') {

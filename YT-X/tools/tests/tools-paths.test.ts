@@ -1,4 +1,4 @@
-// Every `tools/...ts` path a script, workflow or README names must exist, so
+// Every `tools/...` path a script, workflow or README names must exist, so
 // moving a tool cannot silently break an npm script, a release step or a doc.
 
 import test from 'node:test';
@@ -7,22 +7,23 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 const root = new URL('../../', import.meta.url);
 
+const WORKFLOWS = '../.github/workflows/';
 const SOURCES = [
   'package.json',
   'README.md',
   '../README.md',
-  '../.github/workflows/ci.yml',
-  '../.github/workflows/release.yml',
-  '../.github/workflows/codeql.yml'
+  ...readdirSync(new URL(WORKFLOWS, root))
+    .filter((name) => name.endsWith('.yml'))
+    .map((name) => WORKFLOWS + name)
 ];
 
-const TOOL_PATH = /\btools\/[a-z0-9/-]+(?:\.test)?\.ts\b/g;
+const TOOL_PATH = /\btools\/[\d/a-z.-]+\.(?:ts|json)\b/g;
 
 test('every tools path named in scripts, workflows and docs exists', () => {
   const missing: string[] = [];
   for (const source of SOURCES) {
     const url = new URL(source, root);
-    if (!existsSync(url)) continue;
+    assert.ok(existsSync(url), `${source} is missing`);
     for (const match of readFileSync(url, 'utf8').matchAll(TOOL_PATH)) {
       if (!existsSync(new URL(match[0], root))) {
         missing.push(`${source}: ${match[0]}`);

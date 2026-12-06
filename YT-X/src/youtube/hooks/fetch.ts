@@ -1,3 +1,7 @@
+// A window.fetch wrapper that announces each request, so a listener can cancel
+// it. Installed on first use (getInstance), so a build without a listener
+// (native: block-webos-cast.ts is web-only) never wraps fetch.
+
 import {
   CustomEventTarget,
   TypedCustomEvent
@@ -17,15 +21,13 @@ interface RequestInfo {
   init?: RequestInit | undefined;
 }
 
-interface ResponseInfo extends RequestInfo {
-  response: Response;
+interface EventMap {
+  // preventDefault() cancels the fetch.
+  request: CustomEvent<RequestInfo>;
 }
 
-interface EventMap {
-  request: CustomEvent<RequestInfo>;
-  // Listeners may replace evt.detail.response, or preventDefault() to cancel the fetch.
-  response: CustomEvent<ResponseInfo>;
-}
+const isRequest = (value: unknown): value is Request =>
+  typeof Request !== 'undefined' && value instanceof Request;
 
 export class FetchRegistry extends CustomEventTarget<EventMap> {
   #originalFetch: typeof fetch;
@@ -37,45 +39,30 @@ export class FetchRegistry extends CustomEventTarget<EventMap> {
     window.fetch = this.#customFetch;
   }
 
-  #customFetch = async (resource: FetchTarget, init?: RequestInit) => {
+  #customFetch = (resource: FetchTarget, init?: RequestInit) => {
     const url = new URL(
-      resource instanceof Request ? resource.url : resource.toString(),
+      isRequest(resource) ? resource.url : resource.toString(),
       document.location.href
     );
 
-    // Media segments dominate fetch traffic and no listener acts on them; skip the events so buffer refills pay nothing extra.
-    if (
+    // Media segments dominate fetch traffic and no listener acts on them; skip the event so buffer refills pay nothing extra.
+    const media =
       url.hostname.endsWith('.googlevideo.com') ||
-      url.pathname === '/videoplayback'
+      url.pathname === '/videoplayback';
+    if (
+      !media &&
+      !this.dispatchEvent(
+        new TypedCustomEvent('request', {
+          detail: { url, resource, init },
+          cancelable: true
+        })
+      )
     ) {
-      // @ts-expect-error FetchTarget (StringConvertible) is wider than fetch's input signature.
-      return this.#originalFetch(resource, init);
-    }
-
-    const reqAllowed = this.dispatchEvent(
-      new TypedCustomEvent('request', {
-        detail: { url, resource, init },
-        cancelable: true
-      })
-    );
-    if (!reqAllowed) {
-      throw new TypeError('Failed to fetch');
+      return Promise.reject(new TypeError('Failed to fetch'));
     }
 
     // @ts-expect-error FetchTarget (StringConvertible) is wider than fetch's input signature.
-    const res = await this.#originalFetch(resource, init);
-
-    const resEvent = new TypedCustomEvent('response', {
-      detail: { url, resource, init, response: res },
-      cancelable: true
-    });
-    const resAllowed = this.dispatchEvent(resEvent);
-
-    if (!resAllowed) {
-      throw new TypeError('Failed to fetch');
-    }
-
-    return resEvent.detail.response;
+    return this.#originalFetch(resource, init);
   };
 
   static getInstance() {
@@ -85,5 +72,3 @@ export class FetchRegistry extends CustomEventTarget<EventMap> {
     return registry;
   }
 }
-
-registry = FetchRegistry.getInstance();

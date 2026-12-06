@@ -9,6 +9,8 @@
 // `--env ua=cobalt`), and thumbnail probes fall back to image loads after the first
 // connect-src violation. Every injected <style> takes the nonce through this file.
 
+import { recordFailure } from './diag';
+
 /** How long to wait for YouTube to put a nonce in the DOM before giving up. */
 export const NONCE_WAIT_MS = 5000;
 
@@ -80,6 +82,12 @@ function flush(): boolean {
 }
 
 function stop(): void {
+  if (pending.length > 0) {
+    recordFailure(
+      'csp-nonce',
+      `no page nonce; ${pending.length} style(s) left unstamped`
+    );
+  }
   observer?.disconnect();
   observer = null;
   if (timer) {

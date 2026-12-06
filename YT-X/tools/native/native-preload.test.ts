@@ -63,8 +63,37 @@ test('the full script runs only on youtube.com', () => {
   assert.equal(splash.window['ranMain'], undefined);
 });
 
-test('the error trap keeps where a script error came from', () => {
-  const script = buildPreload('');
-  assert.match(script, /e\.filename/);
-  assert.match(script, /e\.lineno/);
+test('a bundle that throws is logged through the early error log', () => {
+  const pushed: string[] = [];
+  const page = sandbox('https://www.youtube.com/tv');
+  page.window['__ytxPushError'] = (entry: string) => pushed.push(entry);
+  runInNewContext(buildPreload('throw new Error("boom")'), {
+    ...page,
+    globalThis: page.window
+  });
+  assert.equal(page.window['__ytxNative'], true);
+  assert.equal(pushed.length, 1);
+  assert.match(pushed[0] ?? '', /^T Error: boom/);
+});
+
+test('without the early log, a failure still reaches localStorage', () => {
+  const saved: Record<string, string> = {};
+  const page = sandbox('https://www.youtube.com/tv');
+  page.localStorage.setItem = (k, v) => {
+    saved[k] = v;
+  };
+  runInNewContext(
+    `var e='x';${buildMain(`${PUBLIC_PATH_THROW};throw 1;`)}`,
+    page
+  );
+  assert.deepEqual(JSON.parse(saved['ytx-err'] ?? '[]'), ['T 1 ']);
+});
+
+test('the sign-in model is set before the early bundle runs', () => {
+  const page = sandbox('https://www.youtube.com/tv');
+  runInNewContext(
+    buildPreload('window.seen=window.__ytxFullModel;', '65QNED86ASA.ATSFLJD'),
+    { ...page, globalThis: page.window }
+  );
+  assert.equal(page.window['seen'], '65QNED86ASA.ATSFLJD');
 });

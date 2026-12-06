@@ -57,3 +57,23 @@ test('cssString neutralises newlines and control characters', async () => {
   assert.equal(cssString(12), '"12"');
   assert.equal(cssString(undefined), '"undefined"');
 });
+
+test('makeClockFormatter falls back to HH:MM without Intl', async () => {
+  const { makeClockFormatter } = (await import(href)) as {
+    makeClockFormatter(
+      locale: string | undefined,
+      intl?: unknown
+    ): (date: Date) => string;
+  };
+  const at = new Date(2026, 0, 1, 7, 5);
+  assert.equal(makeClockFormatter('en-US', null)(at), '07:05');
+  assert.equal(makeClockFormatter('en-US', {})(at), '07:05');
+  const throwing = {
+    DateTimeFormat: function DateTimeFormat() {
+      throw new RangeError('no ICU');
+    }
+  };
+  assert.equal(makeClockFormatter('en-US', throwing)(at), '07:05');
+  // With the real Intl it formats in the locale (some digits and a separator).
+  assert.match(makeClockFormatter('en-US')(at), /7.*05/);
+});

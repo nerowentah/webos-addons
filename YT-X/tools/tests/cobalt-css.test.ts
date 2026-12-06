@@ -52,6 +52,7 @@ const RULES: ReadonlyArray<readonly [name: string, pattern: RegExp]> = [
   [':has() / :is() / :where()', /:(has|is|where)\s*\(/],
   ['var() / custom properties', /var\(\s*--|(^|[;{\s])--[a-z0-9-]+\s*:/],
   ['8-digit hex colour', /#[0-9a-f]{8}\b/i],
+  ['calc()', /\bcalc\(/],
   ['@layer / @container', /@(layer|container)\b/]
 ];
 
@@ -111,4 +112,37 @@ test('the rules catch the constructs they name', () => {
   ]) {
     assert.ok(!RULES.some(([, pattern]) => pattern.test(fine)), fine);
   }
+});
+
+/** Rule blocks (selector + body) whose body sets text-shadow but no background. */
+function shadowOnlyBlocks(css: string): string[] {
+  const hits: string[] = [];
+  for (const block of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const body = block[2] ?? '';
+    if (
+      /text-shadow\s*:/.test(body) &&
+      !/background(?:-color)?\s*:/.test(body)
+    ) {
+      hits.push((block[1] ?? '').trim());
+    }
+  }
+  return hits;
+}
+
+test('text over video carries a plate, not only a text-shadow', () => {
+  // Legacy Cobalt's feature list has no text-shadow, so natively a
+  // shadow-only rule leaves the text bare over the video plane.
+  const hits: string[] = [];
+  for (const file of cssFiles(SRC)) {
+    const css = stripComments(readFileSync(file, 'utf8'));
+    for (const selector of shadowOnlyBlocks(css)) {
+      hits.push(`${relative(SRC, file)}: ${selector}`);
+    }
+  }
+  assert.deepEqual(hits, []);
+  assert.deepEqual(shadowOnlyBlocks('a{text-shadow:0 0 1px #000}'), ['a']);
+  assert.deepEqual(
+    shadowOnlyBlocks('a{text-shadow:0 0 1px #000;background-color:#000}'),
+    []
+  );
 });

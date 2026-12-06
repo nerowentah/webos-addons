@@ -12,6 +12,13 @@ interface LaunchUrlModule {
   parseLaunchParams(raw: unknown): Record<string, unknown>;
   contentTargetOf(params: unknown): unknown;
   buildLaunchUrl(params: unknown): string | null;
+  parseQuery(query: string): Array<[string, string]>;
+  buildQuery(pairs: Array<[string, string]>): string;
+  setQueryValue(
+    pairs: Array<[string, string]>,
+    name: string,
+    value: string
+  ): void;
 }
 
 const href = new URL('../../src/core/launch-url.ts', import.meta.url).href;
@@ -138,4 +145,31 @@ test('buildLaunchUrl skips va for an unrecognised intent but still searches', as
   });
   assert.equal(url.searchParams.has('va'), false);
   assert.equal(url.searchParams.get('vq'), 'q');
+});
+
+test('query helpers read and write like URLSearchParams', async () => {
+  const { parseQuery, buildQuery, setQueryValue } = await load();
+  const samples = [
+    'a=1&b=2',
+    'q=cats+%26+dogs&x=%E2%9C%93',
+    'flag&=v&k=&&k=2',
+    'bad=%zz%41&ok=%7E',
+    "s=it's (ok)!~*"
+  ];
+  for (const sample of samples) {
+    const ours = parseQuery(sample);
+    assert.deepEqual(ours, [...new URLSearchParams(sample)], sample);
+    assert.equal(
+      buildQuery(ours),
+      new URLSearchParams(sample).toString(),
+      sample
+    );
+  }
+  const pairs = parseQuery('a=1&b=2&a=3');
+  setQueryValue(pairs, 'a', 'x');
+  setQueryValue(pairs, 'c', 'y');
+  const ref = new URLSearchParams('a=1&b=2&a=3');
+  ref.set('a', 'x');
+  ref.set('c', 'y');
+  assert.equal(buildQuery(pairs), ref.toString());
 });

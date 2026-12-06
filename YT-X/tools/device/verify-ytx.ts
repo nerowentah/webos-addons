@@ -14,7 +14,16 @@
  * and are listed at the end of the report.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { connect, connectToPort, HarnessError, runCli } from './inspect.ts';
+import { join } from 'node:path';
+import { deviceArg, optionValue } from '../lib/args.ts';
+import { appPath } from '../lib/paths.ts';
+import {
+  connect,
+  connectToPort,
+  HarnessError,
+  NATIVE_DEBUG_PORT,
+  runCli
+} from './inspect.ts';
 import type { Session } from './inspect.ts';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { press } from './drive.ts';
@@ -87,7 +96,7 @@ export const PROBE = `(() => {
 })()`;
 
 /** Installs the CSP-violation recorder; run once, then read it with PROBE later. */
-export const INSTALL_CSP_RECORDER = `(() => {
+const INSTALL_CSP_RECORDER = `(() => {
   if (window.__ytxCspInstalled) return;
   window.__ytxCspInstalled = true;
   window.__ytxCsp = [];
@@ -214,27 +223,27 @@ async function run(session: Session, suite: Suite): Promise<Check[]> {
 if (import.meta.main) {
   runCli(async () => {
     const argv = process.argv.slice(2);
-    const flag = (name: string): string | undefined => {
-      const i = argv.indexOf(name);
-      return i === -1 ? undefined : argv[i + 1];
-    };
-    const suite = flag('--suite');
+    const suite = optionValue(argv, ['--suite']);
     if (suite !== 'web' && suite !== 'native') {
       throw new HarnessError('--suite must be web or native');
     }
     const session =
       suite === 'native'
-        ? await connectToPort(Number(flag('--port') ?? 19222))
-        : await connect({ device: flag('-d') });
+        ? await connectToPort(
+            Number(optionValue(argv, ['--port']) ?? NATIVE_DEBUG_PORT)
+          )
+        : await connect({ device: deviceArg(argv) });
     let checks: Check[];
     try {
       checks = await run(session, suite);
     } finally {
       session.close();
     }
-    mkdirSync('dist', { recursive: true });
+    // The app's dist/, whatever the cwd.
+    const dir = appPath('dist');
+    mkdirSync(dir, { recursive: true });
     const report = renderReport(suite, checks, new Date().toISOString());
-    writeFileSync(`dist/verify-${suite}.md`, report);
+    writeFileSync(join(dir, `verify-${suite}.md`), report);
     console.log(report);
     if (checks.some((c) => c.result === 'FAIL')) {
       throw new HarnessError('some checks failed');

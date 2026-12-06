@@ -1,8 +1,22 @@
 /* Show Remaining Time and End Time (time-remaining.ts supplies the content),
-   before the duration, which already carries SponsorBlock's "time with skips". */
+   before the duration, which already carries SponsorBlock's "time with skips".
+
+   The text sits straight over the video plane, so it carries its own dark
+   plate: #aaaaaa needs alpha 0.75 or more to keep 4.5:1 over a white frame
+   (the floors in ui.css). A plate, not text-shadow: legacy Cobalt's feature
+   list (tools/tests/cobalt-css.test.ts) does not include text-shadow, and the
+   plate looks the same on all three builds. OLED care makes it true black,
+   like the badge. */
 [idomkey='time-label'] [idomkey='duration']::before {
   margin-right: 0.6em;
+  padding: 0.1em 0.4em;
+  border-radius: 0.4em;
   color: #aaaaaa;
+  background-color: rgba(0, 0, 0, 0.75);
   opacity: 1;
   white-space: nowrap;
+}
+
+html.ytx-care-oled [idomkey='time-label'] [idomkey='duration']::before {
+  background-color: rgb(0, 0, 0);
 }

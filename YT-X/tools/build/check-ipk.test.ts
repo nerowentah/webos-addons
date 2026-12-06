@@ -45,6 +45,24 @@ test('writable, executable, stray and misnamed entries are reported', () => {
   assert.match(problems, /main\.js\.map: stray/);
 });
 
+test('native-only scripts are reported, and normalizeModes drops them', () => {
+  const app = 'usr/palm/applications/x.y';
+  const withNative = [
+    entry({ name: app, type: '5', mode: 0o755 }),
+    entry({ name: `${app}/appinfo.json`, data: info }),
+    entry({ name: `${app}/native`, type: '5', mode: 0o755 }),
+    entry({ name: `${app}/native/nativeMain.js` }),
+    entry({ name: `${app}/nativeish.js` })
+  ];
+  const problems = checkIpk(ipk(withNative), 'x.y_1.2.3_all.ipk').join('\n');
+  assert.match(problems, /native\/nativeMain\.js: native-only/);
+  assert.doesNotMatch(problems, /nativeish/);
+  assert.deepEqual(
+    checkIpk(normalizeModes(ipk(withNative)), 'x.y_1.2.3_all.ipk'),
+    []
+  );
+});
+
 test('normalizeModes makes a 777/666 archive pass', () => {
   const loose = [
     entry({ name: 'usr/app', type: '5', mode: 0o777 }),

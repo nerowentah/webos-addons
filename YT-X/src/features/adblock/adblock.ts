@@ -1,4 +1,3 @@
-import { recordFailure } from '../../core/diag';
 import { claimHook } from '../../core/hook-once';
 import {
   configRead,
@@ -11,14 +10,20 @@ import {
   isContainer,
   isRecord,
   readText,
+  hasAnyKey,
+  LIST_CONTAINER_KEYS,
+  SKIP_KEYS,
+  someNode,
   type JsonObject
 } from '../../youtube/json';
-import { raiseRowsAhead, detectRowsAheadType } from './rows-ahead';
-import { detectResponseType } from './response-type';
 import {
-  upgradeResponseThumbnails,
-  thumbnailHookRequired
-} from './thumbnail-quality';
+  registerParseProcessor,
+  registerTextProcessor,
+  type Reviver
+} from '../../youtube/hooks/json-parse';
+import { raiseRowsAhead, rowsAheadTypeOf } from './rows-ahead';
+import { detectResponseType } from './response-type';
+import { upgradeResponseThumbnails } from './thumbnail-quality';
 
 /**
  * Minimal reimplementation of the uBlock Origin rule: https://github.com/uBlockOrigin/uAssets/blob/master/filters/filters.txt. The original only reached the ad surfaces an anonymous session sees; a signed-in account gets additional, differently-named renderers for the same thing, so this drops them by renderer name instead of by response path.
@@ -75,23 +80,16 @@ const AD_RENDERERS = new Set([
   'promotedSparklesTextSearchRenderer',
   'videoPromotionRenderer',
   'searchPyvRenderer',
+  // Promoted wrappers go whole: removing only their leaf renderers would leave an
+  // empty row with a heading.
   'promotedItemSectionRenderer',
+  'promotedVideoSectionRenderer',
   'promotedShelfRenderer',
   'brandVideoShelfRenderer',
   'brandVideoSingletonRenderer',
   'horizontalCardListRendererAd',
   'shelfRendererAd',
   'adSlotRendererAd'
-]);
-
-/**
- * Renderer keys that must be dropped together with their siblings: a promoted shelf is a wrapper whose `items` holds the promos, and removing only the leaf renderers would leave an empty wrapper YouTube renders as a blank row with a heading, so the whole array goes.
- */
-const AD_LIST_OWNERS = new Set([
-  'promotedShelfRenderer',
-  'promotedItemSectionRenderer',
-  'promotedVideoSectionRenderer',
-  'shelfRendererAd'
 ]);
 
 /**
@@ -115,19 +113,6 @@ const BADGE_UPCOMING = 2;
 const MAX_COSMETIC_DEPTH = 24;
 const MAX_MARKER_DEPTH = 16;
 
-/** Subtrees a removable tile can never be in; playerResponse carries upcoming/live metadata but no tile. */
-const SKIP_KEYS = new Set(['playerResponse', 'responseContext']);
-
-/**
- * Renderers that are a container (shelf, section, grid, bare horizontal list) rather than a leaf tile; a container is only filtered through, never dropped as a tile.
- */
-const CONTAINER_KEYS = new Set([
-  'shelfRenderer',
-  'itemSectionRenderer',
-  'gridRenderer',
-  'horizontalListRenderer'
-]);
-
 /**
  * The two titled shelves, compared trimmed and lower-cased. The TV sends the title in the account's language and only the English titles are confirmed.
  */
@@ -147,7 +132,7 @@ function isAdKey(key: string): boolean {
  * Raw-text twin of isAdKey: a key longer than 8 characters matches by prefix (`"name`), a shorter one exactly (`"name"`). A payload with no such key cannot hold an ad renderer, so scrubAds is skipped for it.
  */
 const AD_KEY_TEXT_RE = new RegExp(
-  [...AD_RENDERERS, ...AD_LIST_OWNERS]
+  [...AD_RENDERERS]
     .map((name) => `"${name}${name.length > 8 ? '' : '"'}`)
     .join('|')
 );
@@ -197,13 +182,6 @@ function scrubAds(root: object): string[] {
         continue;
       }
 
-      // A promoted list whose every child is an ad still has a heading; the list itself goes, not just its items.
-      if (isContainer(value) && AD_LIST_OWNERS.has(key)) {
-        delete record[key];
-        removedKeys.push(key);
-        continue;
-      }
-
       if (isContainer(value)) stack.push(value);
     }
   }
@@ -236,34 +214,18 @@ function shouldDropShelfByTitle(shelf: unknown): boolean {
   return removeMostRelevant && SHELF_TITLES_MOST_RELEVANT.has(key);
 }
 
-/** True if this element is a container, not a leaf tile. */
-function isShelfContainer(item: object): boolean {
-  for (const key of Object.keys(item)) {
-    if (CONTAINER_KEYS.has(key)) return true;
-  }
-  return false;
-}
+/** A container (shelf, section, grid, bare list) is only filtered through, never dropped as a tile. */
+const isShelfContainer = (item: object): boolean =>
+  hasAnyKey(item, LIST_CONTAINER_KEYS);
 
 /** The per-tile detection: does this subtree carry a wanted badge? */
 function hasWantedBadge(node: unknown, mask: number, depth: number): boolean {
-  if (!isContainer(node)) return false;
-  if (depth > MAX_MARKER_DEPTH) return false;
-
-  if (isArray(node)) {
-    for (const item of node) {
-      if (hasWantedBadge(item, mask, depth + 1)) return true;
-    }
-    return false;
-  }
-
-  const record = node as JsonObject;
-  if (hasBadgeValue(record, mask)) return true;
-
-  for (const key in record) {
-    if (SKIP_KEYS.has(key)) continue;
-    if (hasWantedBadge(record[key], mask, depth + 1)) return true;
-  }
-  return false;
+  return someNode(
+    node,
+    (record) => hasBadgeValue(record, mask),
+    MAX_MARKER_DEPTH,
+    depth
+  );
 }
 
 function hasBadgeValue(node: JsonObject, mask: number): boolean {
@@ -391,7 +353,7 @@ function sweep(node: unknown, depth: number): void {
 }
 
 /**
- * Cached config flags. JSON.parse runs for thousands of small blobs, so settings are read once and refreshed from config change events rather than per call. `filtersEnabled` is the cheap guard every parse pays; `loadRowsAhead` is independent and runs even when every filter is off.
+ * Cached config flags. JSON.parse runs for thousands of small blobs, so settings are read once and refreshed from config change events rather than per call. Max Thumbnail Quality is always on, so every object parse reaches filterParsed; the flags pick which passes run.
  */
 let enableAdBlock = false;
 let keepPlaybackTracking = true;
@@ -403,7 +365,6 @@ let removeTopLiveGames = false;
 let removeMostRelevant = false;
 let cosmeticMask = 0;
 let cosmeticEnabled = false;
-let filtersEnabled = false;
 // Independent of the filters above: rows-ahead edits the parsed body's continuations, not the ad/cosmetic surfaces, so it is its own guard and runs even when every filter is off.
 let loadRowsAhead = false;
 
@@ -425,11 +386,6 @@ function refreshFilters(): void {
     removeUpcomingVideos ||
     removeTopLiveGames ||
     removeMostRelevant;
-  filtersEnabled =
-    enableAdBlock ||
-    enableTrackingBlock ||
-    disableAutoCaptions ||
-    cosmeticEnabled;
 }
 
 refreshFilters();
@@ -478,51 +434,23 @@ function captionsOff(holder: unknown): void {
   }
 }
 
-const origParse = JSON.parse;
-const installParse = claimHook('adblock-parse');
-const adblockParse = function (
-  this: unknown,
-  text: string,
-  reviver?: Parameters<typeof JSON.parse>[1]
-) {
-  if (!filtersEnabled && !loadRowsAhead && !thumbnailHookRequired()) {
-    const plain: unknown = origParse.call(this, text, reviver);
-    return plain;
-  }
-
+// Registered once per page: native loads this module in both bundles, and the
+// early bundle's copy (installed first) keeps its flags current through config
+// change events.
+if (claimHook('adblock-parse')) {
   // Blanked in the text, in one pass, before the parse.
-  const source =
-    enableTrackingBlock && typeof text === 'string'
-      ? stripTrackingParams(text)
-      : text;
+  registerTextProcessor((text) =>
+    enableTrackingBlock ? stripTrackingParams(text) : text
+  );
+  registerParseProcessor(filterParsed);
+}
 
-  const r: unknown =
-    reviver === undefined
-      ? origParse.call(this, source)
-      : origParse.call(this, source, reviver);
+function filterParsed(r: object, source: unknown, reviver?: Reviver): void {
+  const responseType = detectResponseType(r);
 
-  if (!isContainer(r)) {
-    return r;
-  }
-
-  // The filters are best effort: a throw would reach YouTube's own JSON.parse and leave its UI on skeletons, so a failure hands back what was parsed.
-  try {
-    filterParsed(r, source, reviver);
-  } catch (error) {
-    recordFailure('adblock-parse', error);
-  }
-  return r;
-};
-if (installParse) JSON.parse = adblockParse;
-
-function filterParsed(
-  r: object,
-  source: unknown,
-  reviver: Parameters<typeof JSON.parse>[1] | undefined
-): void {
   // Rows ahead is independent of the filters, so it runs first; whatever the filters do below leaves the raised continuations in place.
   if (loadRowsAhead) {
-    const rowsAheadType = detectRowsAheadType(r);
+    const rowsAheadType = rowsAheadTypeOf(responseType, r);
     if (rowsAheadType !== null) raiseRowsAhead(r, rowsAheadType);
   }
 
@@ -566,6 +494,6 @@ function filterParsed(
     sweep(r, 0);
   }
 
-  // Max Thumbnail Quality: rewrite thumbnail URLs in the parsed body. Always on and run last, so shelves and ad slots removed above are never rewritten. The response type is detected once here and handed to the rewriter.
-  upgradeResponseThumbnails(r, detectResponseType(r));
+  // Max Thumbnail Quality: rewrite thumbnail URLs in the parsed body. Always on and run last, so shelves and ad slots removed above are never rewritten. The response type detected above is handed to the rewriter.
+  upgradeResponseThumbnails(r, responseType);
 }

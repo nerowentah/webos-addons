@@ -1,4 +1,5 @@
-// Pure launch-parameter handling: no DOM access, so it runs under `node --test`.
+// Launch-parameter handling. Only the last three functions touch window, and only
+// when called, so the module loads under `node --test`.
 
 /** Voice launch (Google Assistant / ThinQ): `intent` is e.g. PlayContent or SearchContent. */
 export interface VoiceLaunchTarget {
@@ -56,19 +57,89 @@ export function contentTargetOf(params: unknown): unknown {
   return params['contentTarget'] ?? params['target'];
 }
 
-function getBaseUrl(): URL {
-  return new URL(BASE_LAUNCH_URL);
+// Query strings are handled as text: legacy Cobalt's URL has no searchParams.
+const BASE_ORIGIN = 'https://www.youtube.com';
+const [BASE_PATH = '', BASE_QUERY = ''] = (
+  BASE_LAUNCH_URL.split('#')[0] ?? ''
+).split('?');
+
+export type QueryPairs = Array<[name: string, value: string]>;
+
+function formDecode(text: string): string {
+  const spaced = text.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    // Leave malformed escapes as they are, like URLSearchParams.
+    return spaced.replace(/(?:%[\da-f]{2})+/gi, (run) => {
+      try {
+        return decodeURIComponent(run);
+      } catch {
+        return run;
+      }
+    });
+  }
+}
+
+/** application/x-www-form-urlencoded, as URLSearchParams writes it. */
+function formEncode(text: string): string {
+  return encodeURIComponent(text)
+    .replace(
+      /[!'()~]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+    )
+    .replace(/%20/g, '+');
+}
+
+/** `a=1&b=2` (no leading `?`) as name/value pairs, as URLSearchParams reads it. */
+export function parseQuery(query: string): QueryPairs {
+  const pairs: QueryPairs = [];
+  for (const part of query.split('&')) {
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    pairs.push(
+      eq === -1
+        ? [formDecode(part), '']
+        : [formDecode(part.slice(0, eq)), formDecode(part.slice(eq + 1))]
+    );
+  }
+  return pairs;
+}
+
+/** The inverse of parseQuery. */
+export function buildQuery(pairs: QueryPairs): string {
+  return pairs
+    .map(([name, value]) => `${formEncode(name)}=${formEncode(value)}`)
+    .join('&');
+}
+
+/** Sets `name` in place (first match, later duplicates dropped), else appends it. */
+export function setQueryValue(
+  pairs: QueryPairs,
+  name: string,
+  value: string
+): void {
+  const at = pairs.findIndex(([key]) => key === name);
+  if (at === -1) {
+    pairs.push([name, value]);
+    return;
+  }
+  pairs[at] = [name, value];
+  for (let i = pairs.length - 1; i > at; i--) {
+    if (pairs[i]?.[0] === name) pairs.splice(i, 1);
+  }
+}
+
+function launchUrl(pairs: QueryPairs): string {
+  return `${BASE_PATH}?${buildQuery(pairs)}#/`;
 }
 
 function urlForQuery(query: string): string | null {
   // Out of app dial launch with second screen on home: { contentTarget: 'pairingCode=<UUID>&theme=cl&dialLaunch=watch' }
   const normalized = query.startsWith('v=v=') ? query.slice(2) : query;
-  const extra = [...new URLSearchParams(normalized)];
+  const extra = parseQuery(normalized);
   if (extra.length === 0) return null;
-
-  const url = getBaseUrl();
-  url.search = new URLSearchParams([...url.searchParams, ...extra]).toString();
-  return url.toString();
+  return launchUrl([...parseQuery(BASE_QUERY), ...extra]);
 }
 
 function urlForVoice(target: Record<string, unknown>): string | null {
@@ -85,18 +156,17 @@ function urlForVoice(target: Record<string, unknown>): string | null {
   const voiceContentIntent =
     VOICE_INTENT_REGEX.exec(intent)?.[1]?.toLowerCase();
 
-  const url = getBaseUrl();
-  const search = url.searchParams;
-  search.set('inApp', 'true');
-  search.set('vs', '9'); // Voice System is VOICE_SYSTEM_LG_THINKQ
-  if (voiceContentIntent) search.set('va', voiceContentIntent);
+  const search = parseQuery(BASE_QUERY);
+  setQueryValue(search, 'inApp', 'true');
+  setQueryValue(search, 'vs', '9'); // Voice System is VOICE_SYSTEM_LG_THINKQ
+  if (voiceContentIntent) setQueryValue(search, 'va', voiceContentIntent);
 
   // order is important
-  search.append('launch', 'voice');
-  if (voiceContentIntent === 'search') search.append('launch', 'search');
+  search.push(['launch', 'voice']);
+  if (voiceContentIntent === 'search') search.push(['launch', 'search']);
 
-  search.set('vq', query);
-  return url.toString();
+  setQueryValue(search, 'vq', query);
+  return launchUrl(search);
 }
 
 /**
@@ -120,8 +190,7 @@ export function buildLaunchUrl(params: unknown): string | null {
     if (URL_SCHEME_REGEX.test(contentTarget)) {
       try {
         const direct = new URL(contentTarget);
-        return direct.protocol === 'https:' &&
-          direct.origin === getBaseUrl().origin
+        return direct.protocol === 'https:' && direct.origin === BASE_ORIGIN
           ? direct.toString()
           : null;
       } catch {
@@ -134,4 +203,20 @@ export function buildLaunchUrl(params: unknown): string | null {
   if (isRecord(contentTarget)) return urlForVoice(contentTarget);
 
   return null;
+}
+
+/** The launch parameters webOS put on the page. */
+export function extractLaunchParams(): LaunchParams {
+  return parseLaunchParams(window.launchParams);
+}
+
+/** Initial launch: opens the content target, or plain YouTube when there is none. */
+export function handleLaunch(params: unknown): void {
+  window.location.replace(buildLaunchUrl(params) ?? BASE_LAUNCH_URL);
+}
+
+/** Relaunch of the running app: only navigates when the params carry a usable content target, so a bare relaunch does not reload the page. */
+export function handleRelaunch(params: unknown): void {
+  const url = buildLaunchUrl(params);
+  if (url) window.location.replace(url);
 }

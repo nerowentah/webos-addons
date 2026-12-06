@@ -6,12 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import pkg from '../../package.json' with { type: 'json' };
 
-const root = new URL('../..', import.meta.url).pathname.replace(
-  /^\/(\w:)/,
-  '$1'
-);
+const root = fileURLToPath(new URL('../..', import.meta.url));
 
 function markdownFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];

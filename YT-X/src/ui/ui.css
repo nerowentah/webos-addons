@@ -48,7 +48,7 @@
 }
 
 /* OLED: true black, fully opaque. */
-.ytx-ui-container.oled-care {
+html.ytx-care-oled .ytx-ui-container {
   background-color: rgb(0, 0, 0);
 }
 
@@ -56,17 +56,13 @@
    an entrance, not a drift. */
 .ytx-ui-container.collapse-start {
   opacity: 0;
-  transform: translate(-50%, calc(-50% + 1.5vh)) scale(0.985);
+  transform: translate(-50%, -48.5%) scale(0.985);
   pointer-events: none;
 }
 
 .ytx-ui-container.collapse-end {
   opacity: 1;
   transform: translate(-50%, -50%);
-}
-
-.ytx-ui-container::before {
-  display: none !important;
 }
 
 .ytx-ui-container > * {
@@ -252,11 +248,11 @@
 
 /* label.ytx-focused stands in for :focus-within, which Cobalt does not support
    (set by createConfigCheckbox()). */
-.ytx-ui-container .ytx-cycle-row:focus,
 .ytx-ui-container label.ytx-inactive {
   opacity: 0.5;
 }
 
+.ytx-ui-container .ytx-cycle-row:focus,
 .ytx-ui-container label.ytx-focused {
   background: rgba(255, 0, 0, 0.18);
   box-shadow: 0 0 0 0.19vh #ff0000;
@@ -273,10 +269,9 @@
   max-width: 37vh;
 }
 
-/* These rules paint the toast's border: showNotification() only sets an inline
-   border-color when a caller passes a colour, and none does. The 0.37vh left
-   border is the accent bar and must stay opaque - the care rules restore it
-   after setting the translucent hairline. */
+/* These rules paint the toast's border (showNotification() sets no inline
+   style). The 0.37vh left border is the accent bar and must stay opaque - the
+   care rules restore it after setting the translucent hairline. */
 .ytx-notification-container .message {
   background: rgba(0, 0, 0, 0.75);
   border: 0.09vh solid rgba(255, 0, 0, 0.35);
@@ -305,15 +300,15 @@
 /* Border width must match the base .ytx-ui-container 0.09vh: a wider one shifts
    every row out of line with care mode off. Both modes share one 0.35 hairline
    and differ only in plate; the red accent stays - it is the theme. */
-.ytx-ui-container.oled-care,
-.ytx-ui-container.qned-care {
+html.ytx-care-oled .ytx-ui-container,
+html.ytx-care-qned .ytx-ui-container {
   border: 0.09vh solid rgba(255, 0, 0, 0.35);
 }
 
 /* Fill and border must differ: left at #555555 both would vanish into each
    other, so the border is restated lighter (#666666, the neutral ramp). */
-.ytx-ui-container.oled-care input[type='checkbox'].ytx-checked,
-.ytx-ui-container.qned-care input[type='checkbox'].ytx-checked {
+html.ytx-care-oled .ytx-ui-container input[type='checkbox'].ytx-checked,
+html.ytx-care-qned .ytx-ui-container input[type='checkbox'].ytx-checked {
   background-color: #555555;
   border-color: #666666;
 }
@@ -321,8 +316,8 @@
 /* The plate is lifted: over OLED's true black a matching scrim composites to
    nothing. border-color sets all four sides, so border-left-color must follow
    it to restore the opaque accent bar - reversing the two fades the bar. */
-.ytx-notification-container.oled-care .message,
-.ytx-notification-container.qned-care .message {
+html.ytx-care-oled .ytx-notification-container .message,
+html.ytx-care-qned .ytx-notification-container .message {
   background: rgba(42, 42, 42, 0.75);
   border-color: rgba(255, 0, 0, 0.35);
   border-left-color: #ff0000;
@@ -330,7 +325,7 @@
   color: #eeeeee;
 }
 
-.ytx-ui-container.qned-care .ytx-tab-btn {
+html.ytx-care-qned .ytx-ui-container .ytx-tab-btn {
   color: #a0a0a0;
 }
 
@@ -622,7 +617,7 @@
   display: none;
 }
 
-html.oled-theme-active .ytx-ui-badge {
+html.ytx-care-oled .ytx-ui-badge {
   background: rgba(0, 0, 0, 0.72);
 }
 
@@ -663,7 +658,22 @@ html.oled-theme-active .ytx-ui-badge {
   }
 }
 
-/* Exit confirmation: above the panel (1000) and toasts (1200), below the screen-off layer. */
+/* Screen Off without the Luna bridge (platform/screen-off.ts): a black layer
+   above everything, the exit dialog included. A class rule, not an inline
+   style, so it arrives through the same nonced sheet as the rest under the
+   Cobalt CSP. */
+.ytx-blackout {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #000000;
+  z-index: 2147483647;
+  cursor: none;
+}
+
+/* Exit confirmation: above the panel (1000) and toasts (1200), below the screen-off layer (.ytx-blackout). */
 .ytx-exit-dialog {
   position: fixed;
   top: 0;
@@ -690,12 +700,12 @@ html.oled-theme-active .ytx-ui-badge {
   border-radius: 1.5vh;
 }
 
-.ytx-exit-dialog.oled-care .ytx-exit-box {
+html.ytx-care-oled .ytx-exit-dialog .ytx-exit-box {
   background-color: rgb(0, 0, 0);
 }
 
-.ytx-exit-dialog.oled-care .ytx-exit-box,
-.ytx-exit-dialog.qned-care .ytx-exit-box {
+html.ytx-care-oled .ytx-exit-dialog .ytx-exit-box,
+html.ytx-care-qned .ytx-exit-dialog .ytx-exit-box {
   border: 0.09vh solid rgba(255, 0, 0, 0.35);
 }
 

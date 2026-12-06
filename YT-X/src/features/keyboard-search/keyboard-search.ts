@@ -1,5 +1,7 @@
+import { hasBox } from '../../ui/dom';
+import { isSyntheticKey, COLOR_CODE_MAP, consumeKey } from '../../core/keys';
 import { configRead } from '../../config/config';
-import { isSearchPage, isSyntheticKey, COLOR_CODE_MAP } from '../../core/utils';
+import { isSearchPage } from '../../core/utils';
 
 /**
  * Types in Search with a USB/Bluetooth keyboard by pressing the on-screen
@@ -66,12 +68,6 @@ let typedCount = 0;
 let probe: Probe | null = null;
 const swallowedKeyUps: number[] = [];
 
-function isVisible(el: Element): boolean {
-  if (!el.isConnected) return false;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0;
-}
-
 function onScreenKeys(): HTMLElement[] {
   let keys = Array.from(document.querySelectorAll<HTMLElement>(KEY_SELECTOR));
   if (keys.length === 0) {
@@ -82,7 +78,7 @@ function onScreenKeys(): HTMLElement[] {
       (el) => !el.parentElement || !el.parentElement.closest(KEY_CLASS_SELECTOR)
     );
   }
-  return keys.filter(isVisible);
+  return keys.filter(hasBox);
 }
 
 function labelOf(el: Element): string {
@@ -153,38 +149,16 @@ function centreOf(el: Element): Point {
 }
 
 function dispatchMouse(el: Element, type: string, at: Point): void {
-  let evt: MouseEvent;
-  try {
-    evt = new MouseEvent(type, {
+  el.dispatchEvent(
+    new MouseEvent(type, {
       bubbles: true,
       cancelable: true,
       view: window,
       clientX: at.clientX,
       clientY: at.clientY,
       button: 0
-    });
-  } catch {
-    // Engines without the MouseEvent constructor.
-    evt = document.createEvent('MouseEvents');
-    evt.initMouseEvent(
-      type,
-      true,
-      true,
-      window,
-      1,
-      0,
-      0,
-      at.clientX,
-      at.clientY,
-      false,
-      false,
-      false,
-      false,
-      0,
-      null
-    );
-  }
-  el.dispatchEvent(evt);
+    })
+  );
 }
 
 // Ways of pressing an on-screen key, tried in order until one changes the query; the working one is kept.
@@ -227,8 +201,7 @@ function press(el: HTMLElement, strategy: number): boolean {
 }
 
 function swallow(evt: KeyboardEvent): void {
-  evt.preventDefault();
-  evt.stopImmediatePropagation();
+  consumeKey(evt);
   // YouTube may act on the keyup too; it gets neither half.
   if (!swallowedKeyUps.includes(evt.keyCode)) swallowedKeyUps.push(evt.keyCode);
 }
@@ -405,11 +378,10 @@ function onKeyUp(evt: KeyboardEvent): void {
   const i = swallowedKeyUps.indexOf(evt.keyCode);
   if (i === -1) return;
   swallowedKeyUps.splice(i, 1);
-  evt.preventDefault();
-  evt.stopImmediatePropagation();
+  consumeKey(evt);
 }
 
-// Window capture, registered before YouTube's app code runs, so a key typed here never also reaches YouTube's own handlers.
+// Window capture, so the key is taken before any target or bubble handler of YouTube's sees it (a window-capture listener YouTube registered earlier still runs first).
 window.addEventListener('keydown', onKeyDown, true);
 window.addEventListener('keyup', onKeyUp, true);
 window.addEventListener('ytx-page-update', (evt) => {

@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
 import pkgJson from '../../package.json' with { type: 'json' };
+import { readFileSync } from 'node:fs';
+import { APP_DIR, appPath } from '../lib/paths.ts';
 
 // Resolve from this module (cwd varies by caller).
-const APP_DIR = path.resolve(import.meta.dirname, '..', '..');
 
 // Cache git results per process (manifest reads version twice; HEAD stable).
 let cachedBuild: number | null | undefined;
@@ -112,6 +112,15 @@ export function getVersionInfo(): {
   return { version: getVersion(), gitSha: getGitShortSha(), owner: getOwner() };
 }
 
-if (import.meta.main) {
-  process.stdout.write(`${JSON.stringify(getVersionInfo())}\n`);
+/**
+ * The web IPK for the build in dist/: `ares-package` names it from
+ * dist/appinfo.json, so the id and version are read there (the version stamped
+ * at build time, which a later commit would no longer give getVersion()).
+ */
+export function builtWebIpk(): { file: string; name: string; version: string } {
+  const info = JSON.parse(
+    readFileSync(appPath('dist', 'appinfo.json'), 'utf8')
+  ) as { id: string; version: string };
+  const name = `${info.id}_${info.version}_all.ipk`;
+  return { file: appPath(name), name, version: info.version };
 }
