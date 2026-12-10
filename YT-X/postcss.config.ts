@@ -29,9 +29,9 @@ const config: Config = {
     // colormin is off: it rewrites rgba() as 8-digit hex (#141414f2), which
     // Cobalt's CSS parser rejects, so the native build lost every translucent
     // background and border. The few bytes saved are not worth that.
-    ...(isDevelopment()
-      ? {}
-      : { cssnano: { preset: ['default', { colormin: false }] } })
+    // cssnano 10 runs its default preset when none is given and takes
+    // plugins to turn off in disable (a ['default', {...}] tuple now throws).
+    ...(isDevelopment() ? {} : { cssnano: { disable: ['colormin'] } })
   }
 };
 
