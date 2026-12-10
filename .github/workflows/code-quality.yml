@@ -55,7 +55,7 @@ jobs:
     uses: ./.github/workflows/shared-ci.yml
     with:
       labels-linux: ${{ vars.SELF_HOSTED }}
-      node-version: "26"
+      node-version: '26'
       setup-python: false
       install-deps: false
       enable-eslint: false
