@@ -20,6 +20,7 @@ const CACHE_MS = 10000;
 const LG_CACHE_MS = 600000;
 const LG_HOST = 'developer.lge.com';
 const LG_PATH = '/secure/CheckDevModeSession.dev?sessionToken=';
+const LG_RESET_PATH = '/secure/ResetDevModeSession.dev?sessionToken=';
 const LG_TIMEOUT_MS = 8000;
 const MAX_READ = 4096;
 
@@ -35,7 +36,7 @@ function readSmall(file, readFile) {
 // The same check LG's own Developer Mode app makes: the token goes to LG over
 // HTTPS and the answer is {"result":"success","errorMsg":"999:34:51"} (remaining
 // HHH:MM:SS). Resolves to the text or null; never throws, body capped.
-function fetchLgSession(token) {
+function fetchLgSession(token, path) {
   return new Promise(function (resolve) {
     let done = false;
     function finish(v) {
@@ -48,7 +49,7 @@ function fetchLgSession(token) {
       const req = https.get(
         {
           host: LG_HOST,
-          path: LG_PATH + encodeURIComponent(token),
+          path: (path || LG_PATH) + encodeURIComponent(token),
           timeout: LG_TIMEOUT_MS
         },
         function (res) {
@@ -101,6 +102,31 @@ function parseLgAnswer(text) {
   return core.parseSessionText(j.errorMsg, 0);
 }
 
+// The call LG's own Developer Mode app makes to extend the session. Same
+// transport and answer shape as the check (the new remaining time is reported
+// the same way); an answer that is not {"result":"success"} counts as a failure.
+function resetLgSession(token) {
+  return fetchLgSession(token, LG_RESET_PATH);
+}
+
+// -> {ok, hours}: ok only on LG's {"result":"success"}; hours when it reports them.
+function parseResetAnswer(text) {
+  let j;
+  try {
+    j = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, hours: null };
+  }
+  if (!j || j.result !== 'success') return { ok: false, hours: null };
+  return {
+    ok: true,
+    hours:
+      typeof j.errorMsg === 'string'
+        ? core.parseSessionText(j.errorMsg, 0)
+        : null
+  };
+}
+
 // `callLuna(uri, params)` resolves to the answer object or null. Injected so
 // tests need no TV; index.js supplies the webos-service one.
 function createSource(options) {
@@ -112,6 +138,7 @@ function createSource(options) {
     };
   const now = options.now || Date.now;
   const fetchLg = options.fetchLg || fetchLgSession;
+  const resetLg = options.resetLg || resetLgSession;
   let cached = null;
   let lgCached = null;
   let source = null;
@@ -214,6 +241,28 @@ function createSource(options) {
     remainSource() {
       return source;
     },
+    // Extends the session with LG. -> {ok, error, hours}; never throws.
+    async refresh() {
+      const t = await tokenState();
+      if (t.state !== 'present') {
+        return {
+          ok: false,
+          error: t.state === 'absent' ? 'no_token' : 'token_unavailable',
+          hours: null
+        };
+      }
+      let r;
+      try {
+        r = parseResetAnswer(await resetLg(t.token));
+      } catch (e) {
+        r = { ok: false, hours: null };
+      }
+      cached = null; // the countdown must be read again
+      lgCached = null;
+      return r.ok
+        ? { ok: true, error: null, hours: r.hours }
+        : { ok: false, error: 'lg_refused', hours: null };
+    },
     async remainHours() {
       if (cached && now() - cached.at < CACHE_MS) return cached.value;
       const value = await readHours();
@@ -237,6 +286,7 @@ function createSource(options) {
 
 module.exports = {
   createSource,
+  parseResetAnswer,
   TOKEN_FILE,
   SESSION_FILE,
   SESSION_URI,

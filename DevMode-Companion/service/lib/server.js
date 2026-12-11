@@ -1,5 +1,5 @@
 'use strict';
-// The HTTP shell around core.respond: GET only, no body, small heads, at most
+// The HTTP shell around core.respond: GET only (POST for /v1/refresh), no body, small heads, at most
 // 4 connections, 2 s per request (PROTOCOL.md, "Limits").
 
 const http = require('http');
@@ -44,7 +44,10 @@ function createServer(ctx) {
     };
     const h = req.headers;
     if (headSize(req) > MAX_HEAD) return send(core.errorBody(431, 'too_large'));
-    if (req.method !== 'GET')
+    const path = req.url.split('?')[0];
+    // Only /v1/refresh changes anything, so it is the only POST; it takes no body.
+    const wanted = path === '/v1/refresh' ? 'POST' : 'GET';
+    if (req.method !== wanted)
       return send(core.errorBody(405, 'method_not_allowed'));
     if (
       (h['content-length'] && h['content-length'] !== '0') ||
@@ -54,7 +57,6 @@ function createServer(ctx) {
     }
     if (authorizationCount(req) > 1)
       return send(core.errorBody(400, 'bad_request'));
-    const path = req.url.split('?')[0];
     const request = {
       path: path,
       bearer: bearerOf(req),

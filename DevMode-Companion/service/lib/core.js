@@ -9,6 +9,8 @@ const SECRET_LEN = 12;
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 60000;
 const CONNECTED_WINDOW_S = 150; // the add-on pings about once a minute
+const REFRESH_MIN_MS = 60000; // never ask LG more often than this
+const AUTO_THRESHOLD_HOURS = 168; // auto-renew when less than a week is left
 
 function secretFromBytes(bytes) {
   if (bytes.length < SECRET_LEN) return null;
@@ -101,6 +103,14 @@ function createContext(options) {
     refused: 0,
     lastRefusedIp: null,
     lastLocalIp: null,
+    refresh: {
+      busy: false,
+      lastAt: 0,
+      ok: null,
+      error: null,
+      auto: options.autoRefresh !== false,
+      onAuto: options.onAuto || function () {}
+    },
     paired: !!options.paired,
     onPaired: options.onPaired || function () {},
     listening: { state: 'starting', port: options.port || null },
@@ -156,6 +166,11 @@ async function stats(ctx) {
       ? Math.floor((ctx.now() - ctx.lastAuthAt) / 1000)
       : null,
     last_error: lastError,
+    last_refresh_s: ctx.refresh.lastAt
+      ? Math.floor((ctx.now() - ctx.refresh.lastAt) / 1000)
+      : null,
+    last_refresh_ok: ctx.refresh.ok,
+    auto_refresh: ctx.refresh.auto,
     // Only while the time is unknown: what each source answers, to find a route.
     session_probe:
       hours === null && typeof ctx.source.probe === 'function'
@@ -210,6 +225,67 @@ async function token(ctx, bearer, ip) {
   );
 }
 
+// Extends the Developer Mode session with LG. Shared by the HTTP route, the TV
+// app and the auto timer. -> {ok, error, hours}; error is a short code, never the token.
+async function doRefresh(ctx) {
+  const r = ctx.refresh;
+  if (typeof ctx.source.refresh !== 'function')
+    return { ok: false, error: 'unsupported', hours: null };
+  if (r.busy) return { ok: false, error: 'busy', hours: null };
+  const now = ctx.now();
+  if (r.lastAt && now - r.lastAt < REFRESH_MIN_MS)
+    return { ok: false, error: 'too_soon', hours: null };
+  r.busy = true;
+  r.lastAt = now;
+  let out;
+  try {
+    out = await ctx.source.refresh();
+  } catch (e) {
+    out = { ok: false, error: 'failed', hours: null };
+  }
+  r.busy = false;
+  r.ok = out.ok;
+  r.error = out.ok ? null : out.error;
+  return out;
+}
+
+// One tick of the auto timer: renew when the session is running low.
+async function autoTick(ctx) {
+  if (!ctx.refresh.auto) return null;
+  const hours = await ctx.source.remainHours();
+  if (hours === null || hours >= AUTO_THRESHOLD_HOURS) return null;
+  return doRefresh(ctx);
+}
+
+function setAuto(ctx, on) {
+  ctx.refresh.auto = !!on;
+  ctx.refresh.onAuto(ctx.refresh.auto);
+}
+
+const REFRESH_STATUS = {
+  no_token: 404,
+  token_unavailable: 404,
+  too_soon: 429,
+  busy: 429,
+  unsupported: 501,
+  lg_refused: 502
+};
+
+async function refreshRoute(ctx, bearer, ip) {
+  const refused = authenticate(ctx, bearer, ip);
+  if (refused) return refused;
+  const out = await doRefresh(ctx);
+  if (!out.ok) return errorBody(REFRESH_STATUS[out.error] || 500, out.error);
+  return {
+    status: 200,
+    type: 'application/json',
+    body: JSON.stringify({
+      ok: true,
+      remain_hours: out.hours === null ? null : Math.round(out.hours * 10) / 10
+    })
+  };
+}
+
 // `req` is {path, bearer, ip, localIp}; the answer is {status, type, body}.
 async function respond(ctx, req) {
   const ip = cleanIp(req.ip);
@@ -225,6 +301,7 @@ async function respond(ctx, req) {
     };
   }
   if (req.path === '/v1/token') return token(ctx, req.bearer, ip);
+  if (req.path === '/v1/refresh') return refreshRoute(ctx, req.bearer, ip);
   if (req.path === '/v1/ping') {
     return (
       authenticate(ctx, req.bearer, ip) || {
@@ -270,6 +347,18 @@ async function statusView(ctx) {
           ? 'off'
           : 'unreadable',
     remain_hours: hours === null ? null : Math.round(hours * 10) / 10,
+    remain_source:
+      hours === null
+        ? null
+        : typeof ctx.source.remainSource === 'function'
+          ? ctx.source.remainSource()
+          : 'tv',
+    refresh: {
+      auto: ctx.refresh.auto,
+      last_s: ago(ctx.refresh.lastAt),
+      ok: ctx.refresh.ok,
+      error: ctx.refresh.error
+    },
     ha: { state: ha, last_seen_s: seen, last_ip: ctx.lastAuthIp },
     activity: {
       token_reads: ctx.tokenReads,
@@ -297,6 +386,11 @@ module.exports = {
   errorBody,
   createContext,
   respond,
+  doRefresh,
+  autoTick,
+  setAuto,
+  REFRESH_MIN_MS,
+  AUTO_THRESHOLD_HOURS,
   statusView,
   cleanIp,
   CONNECTED_WINDOW_S

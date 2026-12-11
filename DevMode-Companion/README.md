@@ -36,6 +36,21 @@ token reads, and refused attempts with their address. The pairing code is hidden
 OK to show it for 30 seconds. Uninstalling the app on the TV deletes its folder and with it the
 secret, so a new code is made: reinstall over the old app instead.
 
+## Renewing the session (unrooted app)
+
+The service can extend the Developer Mode session itself, the same call the
+[webOS Token Refresh](https://repo.webosbrew.org/apps/com.pirate.refresh/) app makes
+(`ResetDevModeSession.dev` at developer.lge.com), but without handing the token to a
+third-party server: it only ever goes to LG over HTTPS.
+
+- **Automatic:** every 30 minutes the service checks the time left and renews when it is under
+  168 h. On by default; the Yellow key on the TV screen turns it off and on (remembered).
+- **Manual:** the Green key on the TV screen, or `POST /v1/refresh` with the pairing secret
+  (see `PROTOCOL.md`), for example from a Home Assistant automation.
+- It runs only while the TV and this service are on. It cannot renew a TV that stays off past
+  the session's end, which is what a server-side renewal service is for.
+- Renewal needs no root, but the Rust backend has no TLS, so only the unrooted JS backend does it.
+
 ## Rooted install
 
 1. Copy `devmode-companion` (the release binary for the TV's CPU) to
@@ -66,6 +81,8 @@ Tested on one TV: webOS 11.2.0 (platform 11, 2026), unrooted, `ares-install`.
   unreachable. The token is sent to developer.lge.com over HTTPS. The TV's Developer Mode app can show a lower,
   older number (988 h vs 999 h seen) until it re-reads at a reboot; the server value is the current one.
   The Rust backend has no TLS and keeps luna/file only.
+- **Renewal is untested on a TV:** the reset call is implemented from the Token Refresh project's
+  documented endpoint and covered by unit tests with a fake LG; confirm `last_refresh_ok` on a real TV.
 - **Not tested:** the rooted Rust backend (no rooted TV yet), other webOS versions, whether a rooted
   `luna-send` may call the countdown, and whether the service survives long idle periods.
 - **Found on the way:** the service cannot write `/media/developer` or its `temp` folder; it keeps the

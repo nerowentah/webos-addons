@@ -1,5 +1,6 @@
 // The status screen: polls the companion service over luna and shows what it reports.
 // Press OK to show the pairing code for 30 seconds (it stays hidden once Home Assistant is paired).
+// Green renews the Developer Mode session now; Yellow turns the automatic renewal on or off.
 (function () {
   'use strict';
   var BASE = 'luna://org.webosbrew.devmodecompanion.service/';
@@ -136,6 +137,26 @@
             ' h' +
             (v.remain_source === 'lg-server' ? ' (LG server)' : '')
     );
+    if (v.refresh) {
+      var rf = v.refresh;
+      row(
+        a,
+        'Auto-renew',
+        rf.auto ? 'On (Yellow key)' : 'Off (Yellow key)',
+        rf.auto ? 'ok' : 'idle'
+      );
+      row(
+        a,
+        'Last renew',
+        busy
+          ? 'working...'
+          : rf.last_s === null
+            ? 'never (Green key renews now)'
+            : ago(rf.last_s) +
+              (rf.ok === false ? ' - failed: ' + rf.error : ''),
+        rf.ok === false ? 'bad' : undefined
+      );
+    }
 
     var h = card('Home Assistant');
     var st = HA[v.ha.state] || ['Unknown', 'warn'];
@@ -183,6 +204,17 @@
     }
   }
 
+  var busy = false;
+
+  function act(method) {
+    if (busy) return;
+    busy = true;
+    call(method, function () {
+      busy = false;
+      refresh();
+    });
+  }
+
   function refresh() {
     call('status', function (v) {
       last = v;
@@ -190,7 +222,26 @@
     });
   }
 
+  // Back (461 on the remote, Escape in a browser) leaves the app; the service keeps running.
+  function exitApp() {
+    try {
+      window.close();
+    } catch (e) {
+      /* fall through */
+    }
+    if (window.webOS && typeof window.webOS.platformBack === 'function') {
+      window.webOS.platformBack();
+    }
+  }
+
   document.addEventListener('keydown', function (e) {
+    if (e.keyCode === 461 || e.keyCode === 27) {
+      e.preventDefault();
+      exitApp();
+      return;
+    }
+    if (e.keyCode === 404) return act('refresh'); // Green: renew the session now
+    if (e.keyCode === 405) return act('auto'); // Yellow: auto-renew on / off
     if (e.keyCode !== 13) return;
     call('pairing', function (answer) {
       if (answer && answer.secret) {

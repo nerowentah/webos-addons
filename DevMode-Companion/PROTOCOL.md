@@ -9,12 +9,12 @@ Every response closes the connection.
 
 ## Limits (both backends enforce them)
 
-- GET only. Any other method gets `405`. A request with a body
+- GET only, except `POST /v1/refresh` (and `GET` there gets `405`). Any other method gets `405`. A request with a body
   (`Content-Length` other than 0, or `Transfer-Encoding`) gets `400`.
 - Request line plus headers: at most 4096 bytes (`431` above that).
 - Complete request within 2 s of connecting, else the connection is dropped.
 - At most 4 connections at once; a fifth gets `503` (native) or is closed (JS).
-- After 5 wrong secrets, `/v1/token` answers `429` for 60 s to everyone.
+- After 5 wrong secrets, `/v1/token` and `/v1/refresh` answer `429` for 60 s to everyone.
 
 ## Endpoints
 
@@ -59,6 +59,9 @@ Every response closes the connection.
 | `last_token_read_s` | int or null          | seconds since the last such answer; null if none yet                                                       |
 | `paired_contact_s`  | int or null          | seconds since the last request that carried the right secret (`/v1/token` or `/v1/ping`); null if none yet |
 | `last_error`        | string or null       | short reason when a value is null                                                                          |
+| `last_refresh_s`    | int or null          | JS backend only: seconds since the last session renewal attempt; null if none yet                          |
+| `last_refresh_ok`   | bool or null         | JS backend only: whether that attempt succeeded                                                            |
+| `auto_refresh`      | bool                 | JS backend only: whether the TV renews the session by itself                                               |
 
 Clients must ignore unknown fields. A null is "unknown", not an error.
 
@@ -77,6 +80,25 @@ Header `Authorization: Bearer <secret>` (the 12-character pairing secret).
 | 404    | `{"error":"no_token"}`          | Developer Mode is off (no token on the TV)                              |
 | 404    | `{"error":"token_unavailable"}` | this backend cannot read the token (unrooted TVs, if the TV forbids it) |
 | 429    | `{"error":"locked"}`            | too many wrong secrets                                                  |
+
+### `POST /v1/refresh`
+
+JS (unrooted) backend only; the native backend takes GET only, so it answers `405`. Header
+`Authorization: Bearer <secret>`, no body. The service asks LG to extend the
+Developer Mode session
+(`https://developer.lge.com/secure/ResetDevModeSession.dev?sessionToken=<token>`)
+and drops its cached countdown. At most one attempt per 60 s.
+
+| status | body                                          | meaning                                            |
+| ------ | --------------------------------------------- | -------------------------------------------------- |
+| 200    | `{"ok":true,"remain_hours":999.0}`            | renewed; hours are null if LG did not report them  |
+| 401    | `{"error":"unauthorized"}`                    | missing or wrong secret                            |
+| 404    | `{"error":"no_token"}` or `token_unavailable` | no token to renew                                  |
+| 429    | `{"error":"locked"}`, `too_soon` or `busy`    | lockout, or an attempt in the last 60 s or running |
+| 502    | `{"error":"lg_refused"}`                      | LG did not answer `success` or was unreachable     |
+
+The TV also renews by itself every 30 minutes it finds less than 168 h left
+(switch: Yellow key on the TV screen; Green renews at once).
 
 ### anything else
 
