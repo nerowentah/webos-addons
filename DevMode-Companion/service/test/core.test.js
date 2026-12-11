@@ -495,3 +495,173 @@ test('the http shell enforces the limits', async () => {
     server.close();
   }
 });
+
+function refreshCtx(refresh, hours, clock) {
+  const src = fakeSource('present', hours);
+  src.refresh = refresh;
+  return core.createContext({
+    secret: SECRET,
+    source: src,
+    now: clock || (() => 5000),
+    rss: () => 4096
+  });
+}
+
+test('refresh: source calls LG reset, parses the answer, clears the caches', async () => {
+  assert.deepStrictEqual(
+    core.parseSessionText('999:00:00', 0) === 999 &&
+      require('../lib/sources').parseResetAnswer(
+        '{"result":"success","errorMsg":"999:00:00"}'
+      ),
+    { ok: true, hours: 999 }
+  );
+  const { parseResetAnswer } = require('../lib/sources');
+  assert.strictEqual(parseResetAnswer('{"result":"fail"}').ok, false);
+  assert.strictEqual(parseResetAnswer('nope').ok, false);
+  assert.strictEqual(parseResetAnswer(null).ok, false);
+
+  const readFile = (f, enc, cb) =>
+    f === '/t' ? cb(null, TOKEN) : cb(new Error('x'));
+  let answer = '{"result":"success","errorMsg":"999:00:00"}';
+  const seen = [];
+  const src = createSource({
+    readFile,
+    tokenFile: '/t',
+    resetLg: async (t) => {
+      seen.push(t);
+      return answer;
+    }
+  });
+  assert.deepStrictEqual(await src.refresh(), {
+    ok: true,
+    error: null,
+    hours: 999
+  });
+  assert.deepStrictEqual(seen, [TOKEN]);
+  answer = '{"result":"fail"}';
+  assert.strictEqual((await src.refresh()).error, 'lg_refused');
+  const none = createSource({
+    readFile,
+    tokenFile: '/nope',
+    resetLg: async () => {
+      throw new Error('no token, no call');
+    }
+  });
+  assert.strictEqual((await none.refresh()).ok, false);
+});
+
+test('refresh: throttled, serialised, recorded; no token in any answer', async () => {
+  let clock = 1000;
+  let calls = 0;
+  const ctx = refreshCtx(
+    async () => {
+      calls++;
+      return { ok: true, error: null, hours: 999 };
+    },
+    980,
+    () => clock
+  );
+  assert.strictEqual((await core.doRefresh(ctx)).ok, true);
+  assert.strictEqual((await core.doRefresh(ctx)).error, 'too_soon');
+  clock += core.REFRESH_MIN_MS;
+  assert.strictEqual((await core.doRefresh(ctx)).ok, true);
+  assert.strictEqual(calls, 2);
+  assert.strictEqual(ctx.refresh.ok, true);
+
+  const view = JSON.stringify(await core.statusView(ctx));
+  const stat = JSON.stringify(
+    JSON.parse((await core.respond(ctx, { path: '/v1/stats' })).body)
+  );
+  assert.ok(!view.includes(TOKEN) && !stat.includes(TOKEN));
+  assert.ok(stat.includes('"last_refresh_ok":true'));
+
+  const slow = refreshCtx(
+    () => new Promise((r) => setTimeout(() => r({ ok: true, hours: 1 }), 20)),
+    980
+  );
+  const [a, b] = await Promise.all([
+    core.doRefresh(slow),
+    core.doRefresh(slow)
+  ]);
+  assert.deepStrictEqual([a.ok, b.error], [true, 'busy']);
+
+  const failing = refreshCtx(
+    async () => ({ ok: false, error: 'lg_refused' }),
+    5
+  );
+  await core.doRefresh(failing);
+  assert.strictEqual(failing.refresh.error, 'lg_refused');
+  assert.strictEqual(
+    (await core.statusView(failing)).refresh.error,
+    'lg_refused'
+  );
+});
+
+test('refresh: auto renews only below the threshold and only when on', async () => {
+  let calls = 0;
+  const f = async () => {
+    calls++;
+    return { ok: true, error: null, hours: 999 };
+  };
+  const high = refreshCtx(f, core.AUTO_THRESHOLD_HOURS + 1);
+  assert.strictEqual(await core.autoTick(high), null);
+  const unknown = refreshCtx(f, null);
+  assert.strictEqual(await core.autoTick(unknown), null);
+  assert.strictEqual(calls, 0);
+  const low = refreshCtx(f, 10);
+  assert.strictEqual((await core.autoTick(low)).ok, true);
+  const off = refreshCtx(f, 10);
+  let saved = null;
+  off.refresh.onAuto = (v) => {
+    saved = v;
+  };
+  core.setAuto(off, false);
+  assert.strictEqual(saved, false);
+  assert.strictEqual(await core.autoTick(off), null);
+  assert.strictEqual(calls, 1);
+});
+
+test('POST /v1/refresh: needs the secret, locks out, maps errors, GET refused', async () => {
+  const ctx = refreshCtx(
+    async () => ({ ok: true, error: null, hours: 999 }),
+    5
+  );
+  const { server, port } = await listen(ctx);
+  try {
+    const auth = { Authorization: 'Bearer ' + SECRET };
+    assert.strictEqual(
+      (await request(port, '/v1/refresh', {}, 'POST')).status,
+      401
+    );
+    assert.strictEqual((await request(port, '/v1/refresh', auth)).status, 405);
+    const ok = await request(port, '/v1/refresh', auth, 'POST');
+    assert.strictEqual(ok.status, 200);
+    assert.deepStrictEqual(JSON.parse(ok.body), {
+      ok: true,
+      remain_hours: 999
+    });
+    assert.ok(!ok.body.includes(TOKEN));
+    assert.strictEqual(
+      (await request(port, '/v1/refresh', auth, 'POST')).status,
+      429
+    );
+    assert.strictEqual(
+      (await request(port, '/v1/stats', auth, 'POST')).status,
+      405
+    );
+    for (let i = 0; i < core.MAX_FAILURES; i++) {
+      await request(
+        port,
+        '/v1/refresh',
+        { Authorization: 'Bearer WRONG' },
+        'POST'
+      );
+    }
+    assert.strictEqual(
+      (await request(port, '/v1/refresh', auth, 'POST')).status,
+      429
+    );
+  } finally {
+    server.close();
+  }
+});

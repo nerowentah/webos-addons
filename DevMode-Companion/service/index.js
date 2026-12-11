@@ -85,8 +85,30 @@ function rememberPaired() {
   }
 }
 
+// Auto-renew is on unless the user turned it off; the flag survives restarts.
+const AUTO_FILE = storage.dir ? path.join(storage.dir, 'autorefresh') : null;
+const AUTO_TICK_MS = 30 * 60 * 1000;
+
+function autoWasOff() {
+  try {
+    return !!AUTO_FILE && fs.readFileSync(AUTO_FILE, 'utf8').trim() === '0';
+  } catch (e) {
+    return false;
+  }
+}
+
+function rememberAuto(on) {
+  try {
+    if (AUTO_FILE) fs.writeFileSync(AUTO_FILE, on ? '1' : '0', { mode: 0o600 });
+  } catch (e) {
+    /* back to the default after a restart */
+  }
+}
+
 const ctx = core.createContext({
   secret: secret,
+  autoRefresh: !autoWasOff(),
+  onAuto: rememberAuto,
   source: createSource({ callLuna: callLuna }),
   port: PORT,
   paired: wasPaired(),
@@ -108,6 +130,34 @@ try {
 } catch (e) {
   /* older release */
 }
+
+setInterval(function () {
+  core.autoTick(ctx).catch(function () {});
+}, AUTO_TICK_MS).unref();
+
+service.register('refresh', function (message) {
+  core.doRefresh(ctx).then(
+    function (out) {
+      message.respond({
+        returnValue: out.ok,
+        error: out.error,
+        remain_hours: out.hours
+      });
+    },
+    function () {
+      message.respond({ returnValue: false, error: 'failed' });
+    }
+  );
+});
+
+service.register('auto', function (message) {
+  const p = message.payload || {};
+  core.setAuto(
+    ctx,
+    typeof p.enabled === 'boolean' ? p.enabled : !ctx.refresh.auto
+  );
+  message.respond({ returnValue: true, auto: ctx.refresh.auto });
+});
 
 service.register('status', function (message) {
   core.statusView(ctx).then(
