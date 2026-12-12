@@ -16,3 +16,9 @@ DevMode-Companion/service/data/
 Thumbs.db
 
 .ytx-compare/
+
+# Coding agents: AGENTS.md, CLAUDE.md, .claude/rules/ and .claude/skills/ are tracked; local state is not
+CLAUDE.local.md
+.claude/*
+!.claude/rules/
+!.claude/skills/
