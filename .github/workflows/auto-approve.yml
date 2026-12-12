@@ -22,5 +22,7 @@ jobs:
       pull-requests: write
     uses: ./.github/workflows/shared-auto-approve.yml
     with:
-      labels-linux: ${{ vars.SELF_HOSTED }}
+      # Public repository: GitHub-hosted runners are free here, and it has no
+      # self-hosted runner (a fork PR's own workflow file could pick one).
+      labels-linux: '["ubuntu-latest"]'
       major-delay-days: -1

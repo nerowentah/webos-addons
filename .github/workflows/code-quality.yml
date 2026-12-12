@@ -54,7 +54,9 @@ jobs:
       issues: write
     uses: ./.github/workflows/shared-ci.yml
     with:
-      labels-linux: ${{ vars.SELF_HOSTED }}
+      # Public repository: GitHub-hosted runners are free here, and it has no
+      # self-hosted runner (a fork PR's own workflow file could pick one).
+      labels-linux: '["ubuntu-latest"]'
       node-version: '26'
       setup-python: false
       install-deps: false
