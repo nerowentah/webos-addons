@@ -68,19 +68,22 @@ jobs:
       working-directory: YT-X
       setup-extra: |
         cd YT-X && npm ci --ignore-scripts
-      test-command: |
-        set -euo pipefail
-        npm test
-        # verify = fhd build + test:compat + check:text; package that build before
-        # the hd and Cobalt builds replace dist/.
-        npm run verify && npm run package:dist
-        npm run build:hd && npm run test:compat
-        npm run build:fhd:cobalt && npm run test:compat
-        npm run lint
-        npm run lint:css
-        npm run type-check
-        npm run audit
-        npm run prettier-check
+      # One GitHub-hosted job per entry ("shared-ci / test (<name>)"), in parallel, each
+      # with its own checkout, so the builds no longer take turns in dist/. The required
+      # check for all of them is "shared-ci / test-result". verify = fhd build +
+      # test:compat + check:text; package:dist packages that build.
+      test-matrix: |
+        [
+          {"name": "unit", "run": "npm test"},
+          {"name": "fhd + package", "run": "npm run verify && npm run package:dist"},
+          {"name": "hd", "run": "npm run build:hd && npm run test:compat"},
+          {"name": "cobalt", "run": "npm run build:fhd:cobalt && npm run test:compat"},
+          {"name": "lint", "run": "npm run lint"},
+          {"name": "lint-css", "run": "npm run lint:css"},
+          {"name": "type-check", "run": "npm run type-check"},
+          {"name": "audit", "run": "npm run audit"},
+          {"name": "prettier", "run": "npm run prettier-check"}
+        ]
 
   # Not a required check: it needs the pull_request base/head, so it runs on PR
   # events only (a queue dispatch on the branch has no PR context).
