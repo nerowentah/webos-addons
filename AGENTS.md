@@ -44,16 +44,16 @@ Pre-push, in order:
 - Run checks one at a time, in order, and stop at the first failure. Never run several at once.
 - Never `git commit --no-verify`. Never set `HOOKS_ALLOW_MISSING=1` to get past a real failure: it is only for a tool that is genuinely not installed, and you must say which check you skipped.
 - The full YT-X gate is `npm run lint:all` and `npm run verify` in `YT-X/` ([Quality gates](YT-X/README.md#quality-gates)).
-- CI: `code-quality.yml` runs the YT-X tests, the fhd, hd and Cobalt builds with their compatibility checks, packaging, lint, type-check, audit and prettier on pull requests, plus a secrets scan and gap linting (markdownlint, codespell, jscpd and more). `codeql.yml` runs CodeQL for JavaScript and TypeScript. `release.yml` builds and publishes the YT-X package when a `v*` tag is pushed.
+- CI: `code-quality.yml` runs the YT-X tests, the fhd, hd and Cobalt builds with their compatibility checks, packaging, lint, type-check, audit and prettier on pull requests, each as its own parallel job (`test-matrix`), plus a secrets scan and gap linting (markdownlint, codespell, jscpd and more). `codeql.yml` runs CodeQL for JavaScript and TypeScript. `release.yml` builds and publishes the YT-X package when a `v*` tag is pushed.
 - CI never builds or tests DevMode Companion: no Rust step, no service tests. Its hooks are its only gate, so run them.
 
 ## Git and pull requests
 
 - Conventional Commits, enforced by the commit-msg hook: `<type>(<scope>)!: <description>`. Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`.
-- Branch from `main` and open a pull request to `main`. Never push to `main`. The ruleset allows squash or rebase merges only, and requires `shared-ci / lint`, `shared-ci / secrets-scan`, `shared-ci / gap-linting` and `codeql / analyze (javascript-typescript)`.
+- Branch from `main` and open a pull request to `main`. Never push to `main`. The ruleset allows squash or rebase merges only, and requires `shared-ci / lint`, `shared-ci / test-result` (every test leg), `shared-ci / secrets-scan`, `shared-ci / gap-linting` and `codeql / analyze (javascript-typescript)`.
 - CI comes from the reusable workflows of a shared CI platform. GitHub rejects calls from a public repository to a private one, so this repository carries generated copies, `.github/workflows/shared-*.yml`. Never edit them by hand: they are regenerated when the platform releases. `code-quality.yml`, `codeql.yml` and the other callers are this repository's own.
-- The shared linters are scoped to the languages a pull request changes. The YT-X test command in `code-quality.yml` runs in full every time. If you change a file that another project's tests read, run those tests locally.
-- PR queue: only the oldest queued pull request (owner-authored, or with auto-merge armed) gets a CI run; newer ones wait as deferred. Do not `gh workflow run code-quality.yml` on a deferred pull request, because it jumps the queue. Nudge the queue with `gh workflow run pr-auto-update.yml`.
+- The shared linters are scoped to the languages a pull request changes. The YT-X test legs (`test-matrix` in `code-quality.yml`) run in full every time, Dependabot updates included. If you change a file that another project's tests read, run those tests locally.
+- PR queue: this repository is public, so GitHub-hosted CI is free and every pull request gets its CI run at once. The queue still brings the oldest queued pull request (owner-authored, or with auto-merge armed) up to date with `main`, one at a time, and a green pull request that nobody merges holds up the newer ones. Nudge the queue with `gh workflow run pr-auto-update.yml`.
 - A green owner-authored pull request that is never merged blocks every newer one. After the queue updates a pull request branch, do not approve the held `action_required` run: the dispatched run is the real one.
 
 ## Rules
