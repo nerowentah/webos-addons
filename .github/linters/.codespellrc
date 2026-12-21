@@ -3,4 +3,7 @@ skip = .git,node_modules,package-lock.json,*/package-lock.json,*.lock,dist,*.min
 # espace: French "space" key label; unparseable: established spelling in
 # identifiers/messages; worstcase: identifier.
 ignore-words-list = espace,unparseable,worstcase
+# Base64 payload lines in the generated shared-*.yml copies: codespell splits them at '/' and '+' and flags
+# fragments such as 'bu'.
+ignore-regex = ^\s*[A-Za-z0-9+/]{40,}={0,2}\s*$
 quiet-level = 2
