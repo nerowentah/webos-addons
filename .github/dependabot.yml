@@ -124,6 +124,10 @@ updates:
 
   - package-ecosystem: github-actions
     directory: /
+    # Generated copies of the shared CI platform: they change only with a release
+    # of it. (Version updates only: security updates ignore exclude-paths.)
+    exclude-paths:
+      - '.github/workflows/shared-*.yml'
     schedule:
       interval: monthly
       time: '04:10'
