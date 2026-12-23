@@ -43,10 +43,13 @@ The service can extend the Developer Mode session itself, the same call the
 (`ResetDevModeSession.dev` at developer.lge.com), but without handing the token to a
 third-party server: it only ever goes to LG over HTTPS.
 
-- **Automatic:** every 30 minutes the service checks the time left and renews when it is under
-  168 h. On by default; the Yellow key on the TV screen turns it off and on (remembered).
+- **Automatic:** every 30 minutes the service checks the time left and renews when less than
+  900 h is left. On by default; the Yellow key on the TV screen turns it off and on (remembered).
 - **Manual:** the Green key on the TV screen, or `POST /v1/refresh` with the pairing secret
   (see `PROTOCOL.md`), for example from a Home Assistant automation.
+- **At 900 h or more nothing renews**, manual requests included: LG is not asked to renew, the TV
+  screen shows "Not needed" with the hours left, and `POST /v1/refresh` answers `409`. If the time
+  left is unknown, the automatic renewal waits and a manual one is still allowed.
 - It runs only while the TV and this service are on. It cannot renew a TV that stays off past
   the session's end, which is what a server-side renewal service is for.
 - Renewal needs no root, but the Rust backend has no TLS, so only the unrooted JS backend does it.
@@ -66,6 +69,19 @@ Package `app/` with `service/` (`ares-package app service`), install with
 `ares-install`, open **DevMode Companion** on the TV, and enter the code it shows
 as `app_secret`. Open the app again after each TV restart.
 
+### App icons
+
+`assets/icon.svg` is the source of `app/icon.png` (80x80) and `app/largeIcon.png` (130x130), the
+two sizes LG documents for `appinfo.json`. After changing it, render both with headless Chrome:
+
+```sh
+# in DevMode-Companion/; repeat with 130,130 and largeIcon.png
+chrome --headless --user-data-dir="$(mktemp -d)" --hide-scrollbars --force-device-scale-factor=1 \
+  --window-size=80,80 --screenshot="$PWD/app/icon.png" "file://$PWD/assets/icon.svg"
+```
+
+Raise `version` in `app/appinfo.json` with it, so that the launcher does not keep a cached icon.
+
 ## Status
 
 Tested on one TV: webOS 11.2.0 (platform 11, 2026), unrooted, `ares-install`.
@@ -81,7 +97,8 @@ Tested on one TV: webOS 11.2.0 (platform 11, 2026), unrooted, `ares-install`.
   unreachable. The token is sent to developer.lge.com over HTTPS. The TV's Developer Mode app can show a lower,
   older number (988 h vs 999 h seen) until it re-reads at a reboot; the server value is the current one.
   The Rust backend has no TLS and keeps luna/file only.
-- **Renewal is untested on a TV:** the reset call is implemented from the Token Refresh project's
+- **Renewal is only half tested on a TV:** on webOS 11.2.0 the Green key with 985 h left answered "Not needed" and
+  the countdown did not change. The renewal itself (below 900 h) is implemented from the Token Refresh project's
   documented endpoint and covered by unit tests with a fake LG; confirm `last_refresh_ok` on a real TV.
 - **Not tested:** the rooted Rust backend (no rooted TV yet), other webOS versions, whether a rooted
   `luna-send` may call the countdown, and whether the service survives long idle periods.
