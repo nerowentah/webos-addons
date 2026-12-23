@@ -20,7 +20,7 @@ the companion first and falls back to SSH, then to the saved token.
 
 ```sh
 cd native  && cargo test && cargo clippy --all-targets -- -D warnings
-cd service && node --test test/
+cd service && node --test
 # cross-build for the TV (musl targets installed with rustup). Use armv7: the webOS 11.2.0
 # test TV has an aarch64 kernel but a 32-bit ARM userland, so only armv7 binaries run there.
 cd native && cargo build --release --target armv7-unknown-linux-musleabihf
