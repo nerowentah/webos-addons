@@ -1,16 +1,19 @@
 // The status screen: polls the companion service over luna and shows what it reports.
 // Press OK to show the pairing code for 30 seconds (it stays hidden once Home Assistant is paired).
-// Green renews the Developer Mode session now; Yellow turns the automatic renewal on or off.
+// Green renews the Developer Mode session if less than 900 h is left; Yellow turns the automatic renewal on or off.
 (function () {
   'use strict';
   var BASE = 'luna://org.webosbrew.devmodecompanion.service/';
   var REVEAL_MS = 30000;
+  var NOTE_MS = 10000;
   var grid = document.getElementById('grid');
   var sub = document.getElementById('sub');
   var code = null; // {text, until}
+  var renewNote = null; // {text, until}: the answer to the Green key
   var last = null;
   var pending = [];
 
+  // done(answer, raw): answer is null unless the call succeeded; raw also carries a refusal.
   function call(method, done) {
     if (typeof window.PalmServiceBridge !== 'function') {
       done(null);
@@ -21,7 +24,7 @@
     var finish = function (answer) {
       var i = pending.indexOf(bridge);
       if (i !== -1) pending.splice(i, 1);
-      done(answer);
+      done(answer && answer.returnValue ? answer : null, answer);
     };
     var timer = setTimeout(function () {
       finish(null);
@@ -34,7 +37,7 @@
       } catch (e) {
         /* not JSON */
       }
-      finish(answer && answer.returnValue ? answer : null);
+      finish(answer);
     };
     try {
       bridge.call(BASE + method, '{}');
@@ -139,6 +142,7 @@
     );
     if (v.refresh) {
       var rf = v.refresh;
+      var note = renewNote && renewNote.until > Date.now() ? renewNote : null;
       row(
         a,
         'Auto-renew',
@@ -150,11 +154,13 @@
         'Last renew',
         busy
           ? 'working...'
-          : rf.last_s === null
-            ? 'never (Green key renews now)'
-            : ago(rf.last_s) +
-              (rf.ok === false ? ' - failed: ' + rf.error : ''),
-        rf.ok === false ? 'bad' : undefined
+          : note
+            ? note.text
+            : rf.last_s === null
+              ? 'never (Green key renews below 900 h)'
+              : ago(rf.last_s) +
+                (rf.ok === false ? ' - failed: ' + rf.error : ''),
+        rf.ok === false && !note ? 'bad' : undefined
       );
     }
 
@@ -209,8 +215,20 @@
   function act(method) {
     if (busy) return;
     busy = true;
-    call(method, function () {
+    call(method, function (answer, raw) {
       busy = false;
+      if (method === 'refresh') {
+        renewNote =
+          raw && raw.error === 'not_needed'
+            ? {
+                text:
+                  'Not needed, ' +
+                  Math.round(raw.remain_hours * 10) / 10 +
+                  ' h left',
+                until: Date.now() + NOTE_MS
+              }
+            : null;
+      }
       refresh();
     });
   }
@@ -240,7 +258,7 @@
       exitApp();
       return;
     }
-    if (e.keyCode === 404) return act('refresh'); // Green: renew the session now
+    if (e.keyCode === 404) return act('refresh'); // Green: renew the session if it is below 900 h
     if (e.keyCode === 405) return act('auto'); // Yellow: auto-renew on / off
     if (e.keyCode !== 13) return;
     call('pairing', function (answer) {

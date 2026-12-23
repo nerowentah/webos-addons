@@ -52,6 +52,17 @@ export function chooseDeployAction(
   };
 }
 
+/** The registered device called exactly `name`, as ares matches it; never another TV. */
+export function findDevice<T extends { name: string }>(
+  devices: readonly T[],
+  name: string
+): T {
+  const found = devices.find((device) => device.name === name);
+  if (found) return found;
+  const known = devices.map((device) => device.name).join(', ') || 'none';
+  throw new Error(`no ares device named ${name} (registered: ${known})`);
+}
+
 /** Quotes `value` as one POSIX shell word. */
 export function shq(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;

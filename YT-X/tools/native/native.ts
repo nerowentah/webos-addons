@@ -91,6 +91,7 @@ import {
 } from './native-device.ts';
 import {
   chooseDeployAction,
+  findDevice,
   isCobaltBuildAppInfo,
   shq
 } from './native-plan.ts';
@@ -153,14 +154,14 @@ interface Device {
 }
 
 function resolveDevice(name: string): Device {
-  const raw = ares('ares-setup-device', ['-F', name]);
+  // `-F` lists every registered device and ignores a name argument.
+  const raw = ares('ares-setup-device', ['-F']);
   const list = JSON.parse(raw.slice(raw.indexOf('['))) as Array<{
     name: string;
     deviceinfo: { ip: string; port: string; user: string };
     details?: { privatekey?: string; passphrase?: string };
   }>;
-  const found = list[0];
-  if (!found) throw new Error(`no ares device named ${name}`);
+  const found = findDevice(list, name);
   const { ip, port, user } = found.deviceinfo;
   // These become ssh/scp arguments; refuse anything that could read as an option.
   if (!/^[A-Z0-9.:[\]-]+$/i.test(ip) || ip.startsWith('-')) {

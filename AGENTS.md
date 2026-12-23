@@ -15,7 +15,7 @@ It is a public, open-source repository ([LICENSE](LICENSE)). Everything you writ
 - Node.js: `.nvmrc`, and `engines` in `YT-X/package.json`, which `YT-X/.npmrc` enforces (`engine-strict`).
 - YT-X dependencies: `cd YT-X && npm ci --ignore-scripts`, as CI does. `YT-X/.npmrc` fails an install when a dependency has install scripts that are not on the `allowScripts` list in `YT-X/package.json`.
 - Rust: `rust-version` and `edition` in `DevMode-Companion/native/Cargo.toml`. The crate uses the standard library only, and `Cargo.lock` is tracked (the checks pass `--locked`). Cross-building for the TV: [Build and test](DevMode-Companion/README.md#build-and-test).
-- `DevMode-Companion/service/` has no dependencies; its tests run with `node --test test/`.
+- `DevMode-Companion/service/` has no dependencies; its tests run with `node --test`.
 - The hooks also need `rustfmt`, `cargo` with clippy, and `shellcheck`.
 
 ## Checks
@@ -25,15 +25,16 @@ The git hooks are the source of truth. `.githooks/run.mjs` runs the checks liste
 Pre-commit, in order. Each runs only when a staged path matches its pattern:
 
 1. **prettier** (every staged file): `node YT-X/node_modules/prettier/bin/prettier.cjs --check --ignore-unknown <files>`.
-2. **eslint (YT-X)** (`.ts`, `.mts`, `.cts`, `.js`, `.mjs` under `YT-X/`): in `YT-X/`, `node node_modules/eslint/bin/eslint.js --max-warnings 0 --no-warn-ignored <files>`.
-3. **stylelint (YT-X)** (`.css` under `YT-X/src/`): in `YT-X/`, `node node_modules/stylelint/bin/stylelint.mjs <files>`.
-4. **syntax (DevMode-Companion)** (`.js` under `DevMode-Companion/app/` or `service/`): `node --check <file>` for each file.
-5. **rustfmt** (`.rs`): `rustfmt --check --edition 2021 <files>`.
-6. **shellcheck** (`DevMode-Companion/native/init/`): `shellcheck -s sh -e SC3045 <files>`.
-7. **YT-X tests** (anything under `YT-X/` except Markdown): `npm test` in `YT-X/`.
-8. **YT-X UI text** (`YT-X/src/`): `npm run check:text` in `YT-X/`.
-9. **service tests** (`DevMode-Companion/service/`): `node --test test/` in that folder.
-10. **cargo test** (`DevMode-Companion/native/`): `cargo test --locked --manifest-path DevMode-Companion/native/Cargo.toml`.
+2. **workflow size** (`.yml`, `.yaml` under `.github/workflows/`): `node .githooks/check-workflow-size.mjs <files>`. GitHub ignores a workflow file over 512 KiB.
+3. **eslint (YT-X)** (`.ts`, `.mts`, `.cts`, `.js`, `.mjs` under `YT-X/`): in `YT-X/`, `node node_modules/eslint/bin/eslint.js --max-warnings 0 --no-warn-ignored <files>`.
+4. **stylelint (YT-X)** (`.css` under `YT-X/src/`): in `YT-X/`, `node node_modules/stylelint/bin/stylelint.mjs <files>`.
+5. **syntax (DevMode-Companion)** (`.js` under `DevMode-Companion/app/` or `service/`): `node --check <file>` for each file.
+6. **rustfmt** (`.rs`): `rustfmt --check --edition 2021 <files>`.
+7. **shellcheck** (`DevMode-Companion/native/init/`): `shellcheck -s sh -e SC3045 <files>`.
+8. **YT-X tests** (anything under `YT-X/` except Markdown): `npm test` in `YT-X/`.
+9. **YT-X UI text** (`YT-X/src/`): `npm run check:text` in `YT-X/`.
+10. **service tests** (`DevMode-Companion/service/`): `node --test` in that folder.
+11. **cargo test** (`DevMode-Companion/native/`): `cargo test --locked --manifest-path DevMode-Companion/native/Cargo.toml`.
 
 Pre-push, in order:
 
