@@ -1,4 +1,4 @@
-// Tests for the deploy decision and shell quoting (tools/native/native-plan.ts).
+// Tests for the deploy decision, device lookup and shell quoting (tools/native/native-plan.ts).
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 import {
   chooseDeployAction,
+  findDevice,
   isCobaltBuildAppInfo,
   shq
 } from './native-plan.ts';
@@ -30,6 +31,20 @@ test('deploy sets up when the app, the lifecycle or the strings are missing', ()
     chooseDeployAction({ ...ready, stringsPatched: false }, true).action,
     'setup'
   );
+});
+
+test('the named device is used wherever it is listed', () => {
+  const devices = [{ name: 'bedroom' }, { name: 'tv' }];
+  assert.equal(findDevice(devices, 'tv'), devices[1]);
+  assert.equal(findDevice(devices, 'bedroom'), devices[0]);
+});
+
+test('an unregistered device is refused, not replaced by another one', () => {
+  assert.throws(
+    () => findDevice([{ name: 'bedroom' }], 'tv'),
+    /no ares device named tv \(registered: bedroom\)/
+  );
+  assert.throws(() => findDevice([], 'tv'), /registered: none/);
 });
 
 test('--no-device-strings does not reinstall (and sign out) on every deploy', () => {
