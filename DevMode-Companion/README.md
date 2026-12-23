@@ -97,7 +97,8 @@ Tested on one TV: webOS 11.2.0 (platform 11, 2026), unrooted, `ares-install`.
   unreachable. The token is sent to developer.lge.com over HTTPS. The TV's Developer Mode app can show a lower,
   older number (988 h vs 999 h seen) until it re-reads at a reboot; the server value is the current one.
   The Rust backend has no TLS and keeps luna/file only.
-- **Renewal is untested on a TV:** the reset call is implemented from the Token Refresh project's
+- **Renewal is only half tested on a TV:** on webOS 11.2.0 the Green key with 985 h left answered "Not needed" and
+  the countdown did not change. The renewal itself (below 900 h) is implemented from the Token Refresh project's
   documented endpoint and covered by unit tests with a fake LG; confirm `last_refresh_ok` on a real TV.
 - **Not tested:** the rooted Rust backend (no rooted TV yet), other webOS versions, whether a rooted
   `luna-send` may call the countdown, and whether the service survives long idle periods.

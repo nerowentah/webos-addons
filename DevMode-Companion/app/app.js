@@ -221,7 +221,10 @@
         renewNote =
           raw && raw.error === 'not_needed'
             ? {
-                text: 'Not needed, ' + Math.floor(raw.remain_hours) + ' h left',
+                text:
+                  'Not needed, ' +
+                  Math.round(raw.remain_hours * 10) / 10 +
+                  ' h left',
                 until: Date.now() + NOTE_MS
               }
             : null;
