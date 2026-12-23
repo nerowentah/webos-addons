@@ -10,7 +10,7 @@ const MAX_FAILURES = 5;
 const LOCKOUT_MS = 60000;
 const CONNECTED_WINDOW_S = 150; // the add-on pings about once a minute
 const REFRESH_MIN_MS = 60000; // never ask LG more often than this
-const AUTO_THRESHOLD_HOURS = 168; // auto-renew when less than a week is left
+const RENEW_BELOW_HOURS = 900; // never renew, by hand or automatically, with this much left
 
 function secretFromBytes(bytes) {
   if (bytes.length < SECRET_LEN) return null;
@@ -225,36 +225,43 @@ async function token(ctx, bearer, ip) {
   );
 }
 
-// Extends the Developer Mode session with LG. Shared by the HTTP route, the TV
-// app and the auto timer. -> {ok, error, hours}; error is a short code, never the token.
-async function doRefresh(ctx) {
+// Extends the Developer Mode session with LG, only when less than RENEW_BELOW_HOURS
+// is left. Every renewal goes through here: the HTTP route, the TV app and the auto
+// timer. With the time left unknown, a manual renewal is allowed and an automatic one
+// is not. -> {ok, error, hours}; error is a short code, never the token.
+async function doRefresh(ctx, automatic) {
   const r = ctx.refresh;
   if (typeof ctx.source.refresh !== 'function')
     return { ok: false, error: 'unsupported', hours: null };
   if (r.busy) return { ok: false, error: 'busy', hours: null };
-  const now = ctx.now();
-  if (r.lastAt && now - r.lastAt < REFRESH_MIN_MS)
-    return { ok: false, error: 'too_soon', hours: null };
-  r.busy = true;
-  r.lastAt = now;
-  let out;
+  r.busy = true; // before the first await, so calls cannot overlap
   try {
-    out = await ctx.source.refresh();
-  } catch (e) {
-    out = { ok: false, error: 'failed', hours: null };
+    const hours = await ctx.source.remainHours();
+    if (hours === null && automatic)
+      return { ok: false, error: 'hours_unknown', hours: null };
+    if (hours !== null && hours >= RENEW_BELOW_HOURS)
+      return { ok: false, error: 'not_needed', hours: hours };
+    const now = ctx.now();
+    if (r.lastAt && now - r.lastAt < REFRESH_MIN_MS)
+      return { ok: false, error: 'too_soon', hours: null };
+    r.lastAt = now;
+    let out;
+    try {
+      out = await ctx.source.refresh();
+    } catch (e) {
+      out = { ok: false, error: 'failed', hours: null };
+    }
+    r.ok = out.ok;
+    r.error = out.ok ? null : out.error;
+    return out;
+  } finally {
+    r.busy = false;
   }
-  r.busy = false;
-  r.ok = out.ok;
-  r.error = out.ok ? null : out.error;
-  return out;
 }
 
-// One tick of the auto timer: renew when the session is running low.
+// One tick of the auto timer; doRefresh decides whether a renewal is due.
 async function autoTick(ctx) {
-  if (!ctx.refresh.auto) return null;
-  const hours = await ctx.source.remainHours();
-  if (hours === null || hours >= AUTO_THRESHOLD_HOURS) return null;
-  return doRefresh(ctx);
+  return ctx.refresh.auto ? doRefresh(ctx, true) : null;
 }
 
 function setAuto(ctx, on) {
@@ -265,6 +272,7 @@ function setAuto(ctx, on) {
 const REFRESH_STATUS = {
   no_token: 404,
   token_unavailable: 404,
+  not_needed: 409,
   too_soon: 429,
   busy: 429,
   unsupported: 501,
@@ -275,6 +283,16 @@ async function refreshRoute(ctx, bearer, ip) {
   const refused = authenticate(ctx, bearer, ip);
   if (refused) return refused;
   const out = await doRefresh(ctx);
+  if (out.error === 'not_needed') {
+    return {
+      status: REFRESH_STATUS.not_needed,
+      type: 'application/json',
+      body: JSON.stringify({
+        error: out.error,
+        remain_hours: Math.round(out.hours * 10) / 10
+      })
+    };
+  }
   if (!out.ok) return errorBody(REFRESH_STATUS[out.error] || 500, out.error);
   return {
     status: 200,
@@ -390,7 +408,7 @@ module.exports = {
   autoTick,
   setAuto,
   REFRESH_MIN_MS,
-  AUTO_THRESHOLD_HOURS,
+  RENEW_BELOW_HOURS,
   statusView,
   cleanIp,
   CONNECTED_WINDOW_S

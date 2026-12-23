@@ -558,7 +558,7 @@ test('refresh: throttled, serialised, recorded; no token in any answer', async (
       calls++;
       return { ok: true, error: null, hours: 999 };
     },
-    980,
+    899.9,
     () => clock
   );
   assert.strictEqual((await core.doRefresh(ctx)).ok, true);
@@ -577,7 +577,7 @@ test('refresh: throttled, serialised, recorded; no token in any answer', async (
 
   const slow = refreshCtx(
     () => new Promise((r) => setTimeout(() => r({ ok: true, hours: 1 }), 20)),
-    980
+    899.9
   );
   const [a, b] = await Promise.all([
     core.doRefresh(slow),
@@ -597,17 +597,19 @@ test('refresh: throttled, serialised, recorded; no token in any answer', async (
   );
 });
 
-test('refresh: auto renews only below the threshold and only when on', async () => {
+test('refresh: auto renews only with a known time and only when on', async () => {
   let calls = 0;
   const f = async () => {
     calls++;
     return { ok: true, error: null, hours: 999 };
   };
-  const high = refreshCtx(f, core.AUTO_THRESHOLD_HOURS + 1);
-  assert.strictEqual(await core.autoTick(high), null);
   const unknown = refreshCtx(f, null);
-  assert.strictEqual(await core.autoTick(unknown), null);
+  await core.autoTick(unknown);
   assert.strictEqual(calls, 0);
+  assert.deepStrictEqual(
+    [unknown.refresh.lastAt, unknown.refresh.ok, unknown.refresh.error],
+    [0, null, null]
+  );
   const low = refreshCtx(f, 10);
   assert.strictEqual((await core.autoTick(low)).ok, true);
   const off = refreshCtx(f, 10);
@@ -619,6 +621,81 @@ test('refresh: auto renews only below the threshold and only when on', async () 
   assert.strictEqual(saved, false);
   assert.strictEqual(await core.autoTick(off), null);
   assert.strictEqual(calls, 1);
+});
+
+const RENEW_PATHS = {
+  autoTick: (ctx) => core.autoTick(ctx),
+  doRefresh: (ctx) => core.doRefresh(ctx),
+  route: (ctx) => core.respond(ctx, { path: '/v1/refresh', bearer: SECRET })
+};
+
+test('refresh: every path renews below 900 h and never at 900 h or more', async () => {
+  for (const name of Object.keys(RENEW_PATHS)) {
+    for (const [hours, expected] of [
+      [899.9, 1],
+      [900, 0],
+      [985, 0]
+    ]) {
+      let calls = 0;
+      const ctx = refreshCtx(async () => {
+        calls++;
+        return { ok: true, error: null, hours: 999 };
+      }, hours);
+      // An earlier failed attempt, long enough ago not to throttle.
+      const before = { lastAt: 1000, ok: false, error: 'lg_refused' };
+      Object.assign(ctx.refresh, before);
+      ctx.now = () => 1000 + core.REFRESH_MIN_MS;
+      const out = await RENEW_PATHS[name](ctx);
+      const label = name + ' at ' + hours;
+      assert.strictEqual(calls, expected, label);
+      assert.strictEqual(ctx.refresh.busy, false, label);
+      if (expected) {
+        assert.strictEqual(ctx.refresh.ok, true, label);
+        continue;
+      }
+      const { lastAt, ok, error } = ctx.refresh;
+      assert.deepStrictEqual({ lastAt, ok, error }, before, label);
+      if (name === 'route') {
+        assert.strictEqual(out.status, 409);
+        assert.deepStrictEqual(JSON.parse(out.body), {
+          error: 'not_needed',
+          remain_hours: hours
+        });
+      } else {
+        assert.deepStrictEqual(out, { ok: false, error: 'not_needed', hours });
+      }
+    }
+  }
+});
+
+test('refresh: a manual renewal is allowed while the hours are unknown', async () => {
+  const f = async () => ({ ok: true, error: null, hours: 999 });
+  assert.strictEqual((await core.doRefresh(refreshCtx(f, null))).ok, true);
+  assert.strictEqual(
+    (await RENEW_PATHS.route(refreshCtx(f, null))).status,
+    200
+  );
+});
+
+test('refresh: busy covers reading the hours and is cleared when that throws', async () => {
+  let calls = 0;
+  const ctx = refreshCtx(async () => {
+    calls++;
+    return { ok: true, error: null, hours: 999 };
+  }, 5);
+  const remainHours = ctx.source.remainHours;
+  let fail;
+  ctx.source.remainHours = () =>
+    new Promise((resolve, reject) => {
+      fail = reject;
+    });
+  const first = core.doRefresh(ctx);
+  assert.strictEqual((await core.doRefresh(ctx)).error, 'busy');
+  fail(new Error('x'));
+  await assert.rejects(first);
+  assert.deepStrictEqual([calls, ctx.refresh.busy], [0, false]);
+  ctx.source.remainHours = remainHours;
+  assert.strictEqual((await core.doRefresh(ctx)).ok, true);
 });
 
 test('POST /v1/refresh: needs the secret, locks out, maps errors, GET refused', async () => {

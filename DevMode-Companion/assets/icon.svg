@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 130 130" preserveAspectRatio="xMinYMin">
+  <!-- xMinYMin: Chrome lays small screenshots out in a wider window, which would centre the icon out of view. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#397fc3" />
+      <stop offset="1" stop-color="#2b6cb0" />
+    </linearGradient>
+  </defs>
+  <rect width="130" height="130" fill="url(#bg)" />
+  <g fill="none" stroke="#fff">
+    <path d="M20.75 20.5 55 44 20.75 67.75" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="80.5" cy="87" r="30.5" fill="#1e508c" stroke="none" />
+    <path d="M80.5 66.1A20.9 20.9 0 1 1 60.62 80.54" stroke-width="8.2" />
+    <path d="M80.5 72V87H92" stroke-width="6" />
+  </g>
+</svg>

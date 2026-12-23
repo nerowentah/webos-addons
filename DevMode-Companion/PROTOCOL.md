@@ -89,16 +89,23 @@ Developer Mode session
 (`https://developer.lge.com/secure/ResetDevModeSession.dev?sessionToken=<token>`)
 and drops its cached countdown. At most one attempt per 60 s.
 
+It renews only when less than 900 h is left. At 900 h or more it answers `409`
+without asking LG to renew; that does not count as an attempt, so `last_refresh_s`
+and `last_refresh_ok` do not change. When the time left is unknown, the request is
+allowed.
+
 | status | body                                          | meaning                                            |
 | ------ | --------------------------------------------- | -------------------------------------------------- |
 | 200    | `{"ok":true,"remain_hours":999.0}`            | renewed; hours are null if LG did not report them  |
 | 401    | `{"error":"unauthorized"}`                    | missing or wrong secret                            |
 | 404    | `{"error":"no_token"}` or `token_unavailable` | no token to renew                                  |
+| 409    | `{"error":"not_needed","remain_hours":985.2}` | 900 h or more is left; nothing was renewed         |
 | 429    | `{"error":"locked"}`, `too_soon` or `busy`    | lockout, or an attempt in the last 60 s or running |
 | 502    | `{"error":"lg_refused"}`                      | LG did not answer `success` or was unreachable     |
 
-The TV also renews by itself every 30 minutes it finds less than 168 h left
-(switch: Yellow key on the TV screen; Green renews at once).
+The TV also checks every 30 minutes and renews by itself when less than 900 h is
+left; it does nothing while the time left is unknown (switch: Yellow key on the TV
+screen). The Green key there renews by hand under the same rule as this request.
 
 ### anything else
 
