@@ -14,11 +14,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import appinfo from '../../assets/appinfo.json' with { type: 'json' };
 import type { TarEntry } from './native-ipk.ts';
 import {
   RUNTIME_LOCK,
   cachePath,
   checkRuntimeContract,
+  ICON_FILES,
   nativeAppInfo,
   resolveRuntime,
   verifyRuntime,
@@ -222,6 +224,18 @@ test('nativeAppInfo forces the exit lifecycle and keeps everything else', () => 
   assert.equal(parsed['version'], '2.0.6');
   assert.equal(parsed['nativeLifeCycleInterfaceVersion'], 2);
   assert.equal(parsed['requiredMemory'], 512);
+});
+
+test("nativeAppInfo names YT-X's icons, not the runtime's", () => {
+  const source = JSON.stringify({
+    id: APP_ID,
+    icon: 'theirs.png',
+    largeIcon: 'theirs-large.png',
+    iconColor: '#123456'
+  });
+  const parsed = JSON.parse(nativeAppInfo(source)) as Record<string, unknown>;
+  assert.deepEqual([parsed['icon'], parsed['largeIcon']], ICON_FILES);
+  assert.equal(parsed['iconColor'], appinfo.iconColor);
 });
 
 test('nativeAppInfo is idempotent', () => {

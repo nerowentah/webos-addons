@@ -1,0 +1,38 @@
+<!--
+  Source of the PNG icons in assets/. The label is drawn as shapes, so no font
+  is needed, and it is left out below 100 px, where it would not be legible.
+  Colours: the background must match iconColor in assets/appinfo.json.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <style>
+    @media (max-width: 100px) {
+      #label { display: none; }
+      #button { transform: translate(-20px, 29.5px) scale(1.1); }
+    }
+  </style>
+  <defs>
+    <path id="E" d="M27 4H4V40H27M4 22H24"/>
+    <path id="X" d="M0 0H9.5L13.5 14L17.5 0H27L18.5 22L27 44H17.5L13.5 30L9.5 44H0L8.5 22Z" fill="#fff" stroke="none"/>
+    <path id="T" d="M0 4H27M13.5 4V44"/>
+    <g id="N">
+      <path d="M4 0V44M23 0V44"/>
+      <path d="M0 0H8L27 44H19Z" fill="#fff" stroke="none"/>
+    </g>
+    <path id="D" d="M4 4H13Q23 4 23 14V30Q23 40 13 40H4Z"/>
+  </defs>
+  <rect width="400" height="400" fill="#0f0f0f"/>
+  <g id="button">
+    <rect x="50" y="50" width="300" height="210" rx="52" fill="#f00"/>
+    <path d="M160 102V208L254 155Z" fill="#fff"/>
+  </g>
+  <g id="label" fill="none" stroke="#fff" stroke-width="8">
+    <use href="#E" x="50" y="298"/>
+    <use href="#X" x="89" y="298"/>
+    <use href="#T" x="128" y="298"/>
+    <use href="#E" x="167" y="298"/>
+    <use href="#N" x="206" y="298"/>
+    <use href="#D" x="245" y="298"/>
+    <use href="#E" x="284" y="298"/>
+    <use href="#D" x="323" y="298"/>
+  </g>
+</svg>

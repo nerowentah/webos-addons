@@ -17,6 +17,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { dirname, join } from 'node:path';
+import appinfo from '../../assets/appinfo.json' with { type: 'json' };
 import pinned from './runtime.lock.json' with { type: 'json' };
 import { sha256 } from '../lib/hash.ts';
 import { appPath } from '../lib/paths.ts';
@@ -250,8 +251,11 @@ export function checkRuntimeContract(
   return { version };
 }
 
+/** The icon files YT-X's own appinfo names; the native package carries them too. */
+export const ICON_FILES: readonly string[] = [appinfo.icon, appinfo.largeIcon];
+
 /**
- * The runtime's appinfo.json with the lifecycle YT-X needs. RF1705's package
+ * The runtime's appinfo.json with YT-X's icons and the lifecycle YT-X needs. RF1705's package
  * keeps the app suspended in the background (`handlesRelaunch: true`, quick
  * start on); on webOS 6 a suspended Cobalt is SIGSTOPped and
  * webos-preload-manager then restarts it frozen, so the next launch shows
@@ -264,5 +268,8 @@ export function nativeAppInfo(source: string): string {
   info['closeOnBackground'] = true;
   info['supportQuickStart'] = false;
   info['handlesRelaunch'] = false;
+  info['icon'] = appinfo.icon;
+  info['largeIcon'] = appinfo.largeIcon;
+  info['iconColor'] = appinfo.iconColor;
   return JSON.stringify(info, null, 2);
 }
