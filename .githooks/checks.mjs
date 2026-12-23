@@ -15,6 +15,12 @@ export default {
       ]
     },
     {
+      name: 'workflow size',
+      when: /^\.github\/workflows\/.*\.ya?ml$/,
+      files: true,
+      run: ['node', '.githooks/check-workflow-size.mjs']
+    },
+    {
       name: 'eslint (YT-X)',
       when: /^YT-X\/.*\.(ts|mts|cts|js|mjs)$/,
       files: true,
@@ -75,7 +81,7 @@ export default {
       name: 'service tests',
       when: /^DevMode-Companion\/service\//,
       cwd: 'DevMode-Companion/service',
-      run: ['node', '--test', 'test/']
+      run: ['node', '--test']
     },
     {
       name: 'cargo test',
