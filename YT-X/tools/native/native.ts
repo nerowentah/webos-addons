@@ -106,6 +106,7 @@ import {
 } from './native-ipk.ts';
 import {
   checkRuntimeContract,
+  ICON_FILES,
   nativeAppInfo,
   resolveRuntime
 } from './runtime.ts';
@@ -428,6 +429,14 @@ function buildPackage(options: PackageOptions): string {
       `${DATA_ROOT}/appinfo.json`,
       Buffer.from(nativeAppInfo(info.data.toString('utf8')))
     );
+    for (const icon of ICON_FILES) {
+      setFile(
+        entries,
+        `${DATA_ROOT}/${icon}`,
+        readFileSync(appPath('assets', icon)),
+        info.name
+      );
+    }
   }
   const scripts = nativeScripts(options.modelFull);
   const adblock = `${DATA_ROOT}/content/web/adblock`;

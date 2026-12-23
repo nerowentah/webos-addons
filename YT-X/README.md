@@ -476,6 +476,16 @@ only its own feature. `tools/tests/modules.test.ts` checks the slots:
 | `tools/tests/`   | unit tests of `src/` code (`npm test` runs every `*.test.ts` under `tools/`)                                                                                                                                                                   |
 | `tools/lib/`     | `load-src` (tests import `src/` modules by path), the Node resolver hook, `ares` (the shared ares-* runner and `ares-device -i` reader), `args` (flag and device parsing), `paths` (the app directory, wherever a tool is run from) and `hash` |
 
+### App icon
+
+`tools/icon/icon.svg` is the source of the PNGs in `assets/`: `icon.png` (80x80)
+and `largeIcon.png` (130x130), the two sizes LG documents for `appinfo.json`, and
+`extraLargeIcon.png` (400x400), which the Homebrew Channel feed links to on `main`.
+The native package gets the same two launcher icons. After changing the SVG,
+render each size again with headless Chrome (`--screenshot`, `--window-size`)
+from a page that shows the SVG in an `<img>` of that size: a bare SVG is laid
+out wider than a small window and comes out cropped.
+
 ### Quality gates
 
 ```sh
